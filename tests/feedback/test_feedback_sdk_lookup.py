@@ -412,3 +412,36 @@ def test_bundle_findings_reach_the_event_correlation(tmp_path: Path) -> None:
     _validate(event)
     assert event["correlation"]["finding_ids"]
     assert event["correlation"]["entity_count"] >= 1
+
+
+# Audit #86 (RES-KNOWLEDGE, auditor-2): the SDK lookup is evidence about the
+# failure, never a precondition for reporting it. Before this PR the workflow
+# made no GitHub API call between acquisition and publication; now any HTTP
+# error in "Locate SDK finding bundle" (set -euo pipefail around curl -f) fails
+# the job, and the failed run's feedback is never published. The lane requires
+# an unavailable bundle to be recorded as an explicit no-SDK-evidence outcome.
+@pytest.mark.parametrize(
+    "missing_route",
+    [
+        RUNS,  # the head_sha lookup itself errors
+        "actions/artifacts/5/zip",  # listed live, gone at download (expiry race, 410)
+    ],
+)
+def test_audit_an_unreachable_sdk_lookup_still_publishes_the_feedback(
+    tmp_path: Path, missing_route: str
+) -> None:
+    job = _job(tmp_path)
+    archive = _archive(tmp_path, {MEMBER: WITNESS.read_bytes()})
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(701)],
+        artifacts={701: [{"id": 5, "name": _artifact_name(701)}]},
+        archive=archive,
+    )
+    del job.routes[missing_route]
+
+    job.run()
+
+    (event,) = job.published_events()
+    _validate(event)
