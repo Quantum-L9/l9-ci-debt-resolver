@@ -20,6 +20,7 @@ pull-request merge commit, not the head, and is carried through unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
@@ -42,7 +43,6 @@ from tests.feedback.test_feedback_workflow_bundles import (
 HERE = Path(__file__).resolve().parent
 WITNESS = HERE / "fixtures" / "l9-analysis-46599440582-finding-bundle.json"
 WITNESS_REVISION = "325237cfc457bce334ab59ffd6b3e0983565b47a"
-PINNED_DOCUMENT = "sdk-knowledge-pinned.json"
 NATIVE = ROOT / "tests" / "fixtures" / "sdk" / "native-finding-bundle.json"
 ANALYSIS = ".github/workflows/l9-analysis.yml"
 MEMBER = "l9/pr-semgrep/finding-bundle.json"
@@ -345,17 +345,12 @@ def test_knowledge_that_cannot_be_bound_to_the_head_is_an_absence(
     assert outputs["sdk-evidence"] == "absent"
     assert outputs["sdk-absence-reason"] == reason
     (built,) = job.invocations("build-feedback-event")
-    assert job.flag(built, "--SDK-knowledge") == PINNED_DOCUMENT
+    assert job.flag(built, "--no-sdk-evidence") == reason
+    (event,) = job.published_events()
+    assert f"no SDK evidence: {reason}" in event["limitations"]
 
 
-# The resolver at the pinned RESOLVER_REF has neither --no-sdk-evidence nor
-# --sdk-knowledge-for-head (CLI tests: test_feedback_sdk_binding.py). Until a
-# follow-up advances the pin, a merge-commit bundle and a missing bundle keep
-# the pinned document, so the merged workflow never calls a flag the installed
-# resolver rejects.
-
-
-def test_a_merge_commit_bundle_is_located_but_not_used_at_the_pin(
+def test_the_witness_reaches_the_published_event_bound_to_its_head(
     tmp_path: Path,
 ) -> None:
     job = _served_witness(tmp_path)
@@ -364,29 +359,40 @@ def test_a_merge_commit_bundle_is_located_but_not_used_at_the_pin(
 
     assert outputs["sdk-binding"] == "merge_commit"
     (built,) = job.invocations("build-feedback-event")
-    assert job.flag(built, "--SDK-knowledge") == PINNED_DOCUMENT
+    assert job.flag(built, "--SDK-knowledge") == "sdk-knowledge.json"
+    assert job.flag(built, "--sdk-knowledge-for-head") == HEAD_SHA
+    assert job.flag(built, "--sdk-knowledge-commit") == "sdk/knowledge-commit.json"
     (event,) = job.published_events()
     _validate(event)
+    merge = hashlib.sha256(WITNESS_REVISION.encode()).hexdigest()
+    head = hashlib.sha256(HEAD_SHA.encode()).hexdigest()
+    assert (
+        f"sdk evidence bound via PR merge commit sha256:{merge} (parent sha256:{head})"
+    ) in event["limitations"]
+    assert not any(item.startswith("no SDK evidence") for item in event["limitations"])
 
 
-def test_a_run_without_analysis_keeps_the_pinned_document(tmp_path: Path) -> None:
+def test_a_run_without_analysis_publishes_an_explicit_absence(tmp_path: Path) -> None:
     job = _job(tmp_path)
     _serve(job, tmp_path, runs=[])
 
     job.run()
 
     assert not (job.root / "sdk-knowledge.json").exists()
+    assert not (job.root / "sdk-knowledge-pinned.json").exists()
     (built,) = job.invocations("build-feedback-event")
-    assert job.flag(built, "--SDK-knowledge") == PINNED_DOCUMENT
+    assert job.flag(built, "--no-sdk-evidence") == "no_analysis_run"
     (event,) = job.published_events()
     _validate(event)
+    assert "no SDK evidence: no_analysis_run" in event["limitations"]
+    assert event["correlation"]["finding_ids"] == []
 
 
 def test_bundle_findings_reach_the_event_correlation(tmp_path: Path) -> None:
     # The failed log names a file the native bundle has a finding in, so the
     # finding is correlated into the event (E09 on a fixture; a real failed run
     # with a non-empty bundle is still needed for acceptance). The bundle is
-    # analysed at the head itself, the case the pinned resolver can correlate.
+    # analysed at the head itself, so no merge-commit binding is involved.
     log = (
         'File "/home/runner/work/repo/repo/src/pr_repair/repair/repair_executor.py", '
         "line 60, in run\n"
