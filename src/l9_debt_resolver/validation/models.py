@@ -19,9 +19,9 @@ class SDKValidationPlan:
     steps: tuple[ValidationStep, ...]
     full_gate_required: bool
     limitations: tuple[str, ...]
-    # A result identity the plan's source asserted. Result identities are
-    # minted by Resolver from observed steps, so a supplied one fails
-    # validation instead of being echoed.
+    # A result identity the plan's source asserted. validation_result_id is
+    # SDK-owned (ADR-RESOLVER-002); a non-SDK source such as the offline JSON
+    # document cannot issue one, so validation fails instead of echoing it.
     supplied_result_id: str | None = None
 
 
@@ -80,6 +80,10 @@ class ValidationTranscript:
     graph_delta: GraphDelta
     result: str
     limitations: tuple[str, ...]
+    # Resolver-owned receipt of the independent verification, minted from the
+    # observed steps and graph delta. Not part of the schema-bound transcript
+    # document: it is re-derivable from that document.
+    resolver_validation_receipt_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {

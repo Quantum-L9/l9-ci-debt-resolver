@@ -316,8 +316,12 @@ def test_remediate_offline(
     assert code == 0
     assert target.read_text(encoding="utf-8") == "value = 'new'\n"
     transcript = payload["validation_transcript"]
-    # The result identity is minted by Resolver from observed steps.
-    assert transcript["validation_result_id"].startswith("validation_result_")
+    # validation_result_id is SDK-owned; Resolver never mints it.
+    assert transcript["validation_result_id"] is None
+    assert any(
+        limitation.startswith("SDK validation result unavailable")
+        for limitation in transcript["limitations"]
+    )
     assert transcript["steps"][0]["step_id"] == "original:pre_patch"
     assert transcript["steps"][0]["exit_code"] == 1
 

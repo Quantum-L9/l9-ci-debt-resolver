@@ -85,6 +85,9 @@ class RemediationService:
                     "classification_id": (classification.classification_id),
                     "changed_paths": list(transaction_result.changed_paths),
                     "validation_result_id": (transcript.validation_result_id),
+                    "resolver_validation_receipt_id": (
+                        transcript.resolver_validation_receipt_id
+                    ),
                 },
             )
             return RemediationExecutionResult(

@@ -8,9 +8,15 @@ decides the outcome is observed here:
 * the graph delta is read from the tree before and after the patch
   (``validation.graph``) and compared with the plan's expectations, never
   copied from them;
-* the ``validation_result_id`` is minted from the observed step digests and
-  graph delta, so anyone holding the transcript can re-derive it, and a
-  result identity supplied by the plan's source fails validation.
+* a Resolver-owned ``resolver_validation_receipt_id`` is minted from the
+  observed step digests and graph delta, so anyone holding the transcript can
+  re-derive it.
+
+``validation_result_id`` stays SDK-owned (ADR-RESOLVER-002): Resolver never
+mints it. No SDK-issued result exists on this path, so it is ``None`` and the
+transcript says the SDK result is unavailable (route SDK-EVAL-API). A result
+identity asserted by a non-SDK source, such as the offline JSON document,
+fails validation.
 """
 
 from __future__ import annotations
@@ -63,20 +69,28 @@ class ValidationBaseline:
     limitations: tuple[str, ...]
 
 
-def derive_validation_result_id(
+SDK_RESULT_UNAVAILABLE = (
+    "SDK validation result unavailable: validation_result_id is SDK-owned "
+    "and no SDK-issued result exists (route SDK-EVAL-API); this transcript "
+    "carries a Resolver-owned verification receipt only"
+)
+
+
+def derive_resolver_validation_receipt_id(
     *,
     validation_plan_id: str,
     steps: list[dict[str, Any]],
     graph_delta: dict[str, Any],
 ) -> str:
-    """Mint a result identity from observed material.
+    """Mint the Resolver-owned verification receipt from observed material.
 
     The inputs are exactly the ``validation_plan_id``, ``steps`` and
     ``graph_delta`` of a transcript's ``as_dict()``, so an independent reader
-    re-derives the identity from the transcript alone.
+    re-derives the receipt from the transcript alone. It is never an SDK
+    validation result identity.
     """
     return namespaced_identity(
-        "validation_result_",
+        "resolver_validation_receipt_",
         {
             "validation_plan_id": validation_plan_id,
             "steps": steps,
@@ -161,8 +175,9 @@ class ValidationService:
 
         if sdk_plan.supplied_result_id is not None:
             failures.append(
-                "validation source supplied a result identity; result "
-                "identities are minted from observed steps"
+                "validation source asserted a result identity; "
+                "validation_result_id is SDK-owned and a non-SDK source "
+                "cannot issue one"
             )
         if not baseline.pre_patch_steps:
             failures.append("validation plan has no original_failure step")
@@ -230,8 +245,11 @@ class ValidationService:
 
         steps = (*baseline.pre_patch_steps, *post_patch)
         step_dicts = [step.as_dict() for step in steps]
-        validation_result_id = (
-            derive_validation_result_id(
+        # SDK-owned; no SDK-issued result exists on this path.
+        validation_result_id: str | None = None
+        limitations.add(SDK_RESULT_UNAVAILABLE)
+        receipt_id = (
+            derive_resolver_validation_receipt_id(
                 validation_plan_id=sdk_plan.validation_plan_id,
                 steps=step_dicts,
                 graph_delta=graph_delta.as_dict(),
@@ -253,6 +271,7 @@ class ValidationService:
             ),
             validation_plan_id=sdk_plan.validation_plan_id,
             validation_result_id=validation_result_id,
+            resolver_validation_receipt_id=receipt_id,
             steps=steps,
             graph_delta=graph_delta,
             result=result,

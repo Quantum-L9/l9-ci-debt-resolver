@@ -43,9 +43,10 @@ from l9_debt_resolver.validation.models import (
 )
 from l9_debt_resolver.validation.service import (
     CONTRACT_DELTA_UNOBSERVED,
+    SDK_RESULT_UNAVAILABLE,
     ValidationBaseline,
     ValidationService,
-    derive_validation_result_id,
+    derive_resolver_validation_receipt_id,
 )
 
 CLASSIFICATION_ID = "classification_" + "a" * 64
@@ -224,7 +225,7 @@ async def _rejected(
 
 
 @pytest.mark.asyncio
-async def test_real_bounded_repair_passes_with_rederivable_result_id(
+async def test_real_bounded_repair_passes_with_rederivable_receipt(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path)
@@ -246,14 +247,10 @@ async def test_real_bounded_repair_passes_with_rederivable_result_id(
     assert pre["result"] == "failed" and pre["exit_code"] == 1
     assert post["result"] == "passed" and post["exit_code"] == 0
     assert pre["command_sha256"] == post["command_sha256"]
-    # The result id is minted from observations and re-derivable from the
-    # transcript by someone who never saw the service.
-    assert transcript["validation_result_id"] == derive_validation_result_id(
-        validation_plan_id=transcript["validation_plan_id"],
-        steps=steps,
-        graph_delta=transcript["graph_delta"],
-    )
-    assert transcript["validation_result_id"].startswith("validation_result_")
+    # validation_result_id is SDK-owned: Resolver never mints it, and with no
+    # SDK-issued result it is reported unavailable.
+    assert transcript["validation_result_id"] is None
+    assert SDK_RESULT_UNAVAILABLE in transcript["limitations"]
     assert transcript["graph_delta"]["changed_dependency_edges"] == []
     assert NON_AUTHORITATIVE_LIMITATION in transcript["limitations"]
     SchemaValidator(schema_root() / "validation-transcript.schema.json").validate(
@@ -318,11 +315,35 @@ async def test_stale_bytecode_from_pre_patch_run_cannot_mask_the_repair(
     assert transcript.result == "passed", transcript.limitations
 
 
+@pytest.mark.asyncio
+async def test_receipt_is_resolver_owned_and_rederivable(tmp_path: Path) -> None:
+    transcript = await _transcript(
+        _repo(tmp_path), _gateway(tmp_path, _document()), _plan()
+    )
+    assert transcript.result == "passed"
+    assert transcript.validation_result_id is None
+    document = transcript.as_dict()
+    # Re-derived from the schema-bound transcript document alone, by someone
+    # who never saw the service.
+    assert transcript.resolver_validation_receipt_id == (
+        derive_resolver_validation_receipt_id(
+            validation_plan_id=document["validation_plan_id"],
+            steps=document["steps"],
+            graph_delta=document["graph_delta"],
+        )
+    )
+    assert transcript.resolver_validation_receipt_id is not None
+    assert transcript.resolver_validation_receipt_id.startswith(
+        "resolver_validation_receipt_"
+    )
+    assert "resolver_validation_receipt_id" not in document
+
+
 # --- known-bad ---------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_supplied_result_id_fails(tmp_path: Path) -> None:
+async def test_asserted_result_id_from_non_sdk_source_fails(tmp_path: Path) -> None:
     await _rejected(
         tmp_path, _document(supplied_result_id="validation-result-1"), _plan()
     )
@@ -335,6 +356,7 @@ async def test_supplied_result_id_fails(tmp_path: Path) -> None:
     )
     assert transcript.result == "failed"
     assert transcript.validation_result_id is None
+    assert transcript.resolver_validation_receipt_id is None
 
 
 @pytest.mark.asyncio
