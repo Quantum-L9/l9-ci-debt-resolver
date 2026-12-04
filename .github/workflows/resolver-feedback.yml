@@ -4,6 +4,10 @@
 # ambient token can read that repository's job logs (`actions: read`).
 #
 # Chain: acquire-github-run -> build-feedback-event -> publish-feedback (HTTPS).
+# One event per evidence bundle: acquisition writes one bundle per complete
+# failed job, and each is built and published on its own. Events carry the
+# failure fingerprint's identity, so same-fingerprint bundles share an event_id
+# and the ingress collapses them.
 # Nothing is repaired, rerun, or validated here; the event carries the contract's
 # own "did not happen" values for those fields.
 #
@@ -88,7 +92,7 @@ jobs:
           print(f"terminal_state={report.get('terminal_state')} bundles={len(bundles)}")
           with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as fh:
               fh.write(f"usable={'true' if usable else 'false'}\n")
-              fh.write(f"bundle={bundles[0] if bundles else ''}\n")
+              fh.write(f"bundle-count={len(bundles)}\n")
           PY
           if [ ! -s evidence/index.json ]; then echo "no evidence index"; fi
 
@@ -98,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ inputs.repository || github.repository }}
           RUN_ID: ${{ inputs.run-id }}
-          EVIDENCE_BUNDLE: ${{ steps.acquire.outputs.bundle }}
+          BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
         run: |
@@ -130,26 +134,56 @@ jobs:
               json.dump(document, fh, indent=2)
               fh.write("\n")
           PY
-          l9-debt-resolver build-feedback-event \
-            --evidence-bundle "${EVIDENCE_BUNDLE}" \
-            --SDK-knowledge sdk-knowledge.json \
-            --repository "${REPOSITORY}" \
-            --run-id "${RUN_ID}" \
-            --branch "${HEAD_BRANCH}" \
-            --attempt-number "${ATTEMPT_NUMBER}" \
-            --output feedback-event.json
+          # Byte order, the same order the acquire step counted in.
+          export LC_ALL=C
+          shopt -s nullglob
+          bundles=(evidence/evidence_*.json)
+          if [ "${#bundles[@]}" -ne "${BUNDLE_COUNT}" ]; then
+            echo "::error::expected ${BUNDLE_COUNT} evidence bundles, found ${#bundles[@]}"
+            exit 1
+          fi
+          mkdir -p feedback-events
+          for bundle in "${bundles[@]}"; do
+            name="$(basename "${bundle}")"
+            l9-debt-resolver build-feedback-event \
+              --evidence-bundle "${bundle}" \
+              --SDK-knowledge sdk-knowledge.json \
+              --repository "${REPOSITORY}" \
+              --run-id "${RUN_ID}" \
+              --branch "${HEAD_BRANCH}" \
+              --attempt-number "${ATTEMPT_NUMBER}" \
+              --output "feedback-events/event_${name#evidence_}"
+          done
 
       - name: Publish feedback
         if: steps.acquire.outputs.usable == 'true'
         env:
           L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+          BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
         run: |
           set -euo pipefail
-          l9-debt-resolver publish-feedback \
-            --event feedback-event.json \
-            --outbox .resolver-feedback-outbox \
-            --transport https \
-            --destination https://feedback.quantumaipartners.com/api/v1/events
+          export LC_ALL=C
+          shopt -s nullglob
+          events=(feedback-events/event_*.json)
+          if [ "${#events[@]}" -ne "${BUNDLE_COUNT}" ]; then
+            echo "::error::expected ${BUNDLE_COUNT} feedback events, found ${#events[@]}"
+            exit 1
+          fi
+          # Publish every event before failing, so one refused event does not
+          # drop the others; a refused event stays in the outbox.
+          failed=0
+          for event in "${events[@]}"; do
+            if ! l9-debt-resolver publish-feedback \
+              --event "${event}" \
+              --outbox .resolver-feedback-outbox \
+              --transport https \
+              --destination https://feedback.quantumaipartners.com/api/v1/events; then
+              echo "::error::publish failed for ${event}"
+              failed=$((failed + 1))
+            fi
+          done
+          echo "published=$(( ${#events[@]} - failed )) failed=${failed}"
+          [ "${failed}" -eq 0 ]
 
       - name: Preserve outbox on failure
         if: failure()
