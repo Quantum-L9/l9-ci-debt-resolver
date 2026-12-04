@@ -203,6 +203,35 @@ jobs:
             l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
               --repository "${REPOSITORY}" \
               --output sdk-knowledge.json
+            ANALYSIS_REVISION="$(python -c 'import json; print(json.load(open("sdk/lookup.json")).get("analysis_revision") or "")')"
+            if [ "${ANALYSIS_REVISION}" = "${HEAD_SHA}" ]; then
+              BINDING=direct
+            elif api "commits/${ANALYSIS_REVISION}" > sdk/knowledge-commit.json; then
+              # A pull_request analysis checks out the merge of the head into
+              # the base. The knowledge stays at that revision; it is bound to
+              # the head only when the head is one of the merge's parents, and
+              # build-feedback-event checks the same commit document again.
+              BINDING="$(python - "${HEAD_SHA}" <<'PY'
+          import json, sys
+          commit = json.load(open("sdk/knowledge-commit.json"))
+          parents = [parent.get("sha") for parent in commit.get("parents") or []]
+          print("merge_commit" if len(parents) >= 2 and sys.argv[1] in parents else "unbound")
+          PY
+              )"
+            else
+              BINDING=unverified
+            fi
+            python - "${BINDING}" <<'PY'
+          import json, sys
+          binding = sys.argv[1]
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup["binding"] = binding
+          if binding == "unbound":
+              lookup.update(status="absent", reason="revision_unbound")
+          elif binding == "unverified":
+              lookup.update(status="absent", reason="revision_binding_unverified")
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
           fi
           python - <<'PY'
           import json, os
@@ -213,47 +242,40 @@ jobs:
               fh.write(f"sdk-absence-reason={lookup.get('reason') or ''}\n")
               fh.write(f"analysis-run-id={lookup.get('analysis_run_id') or ''}\n")
               fh.write(f"analysis-revision={lookup.get('analysis_revision') or ''}\n")
+              fh.write(f"sdk-binding={lookup.get('binding') or ''}\n")
               fh.write(f"head-sha={lookup['head_sha']}\n")
           PY
 
       - name: Build feedback event
         if: steps.acquire.outputs.usable == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ inputs.repository || github.repository }}
           RUN_ID: ${{ inputs.run-id }}
           BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+          SDK_EVIDENCE: ${{ steps.sdk.outputs.sdk-evidence }}
+          SDK_ABSENCE_REASON: ${{ steps.sdk.outputs.sdk-absence-reason }}
+          SDK_BINDING: ${{ steps.sdk.outputs.sdk-binding }}
+          HEAD_SHA: ${{ steps.sdk.outputs.head-sha }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
         run: |
           set -euo pipefail
-          RUN_JSON="$(curl -fsS \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${REPOSITORY}/actions/runs/${RUN_ID}")"
-          HEAD_SHA="$(printf '%s' "${RUN_JSON}" | python -c 'import json,sys; print(json.load(sys.stdin)["head_sha"])')"
-          HEAD_BRANCH="$(printf '%s' "${RUN_JSON}" | python -c 'import json,sys; print(json.load(sys.stdin).get("head_branch") or "unknown")')"
-          python - "${HEAD_SHA}" "${REPOSITORY}" <<'PY'
-          import json, sys
-          sha, repository = sys.argv[1], sys.argv[2]
-          document = {
-              "schema_version": "l9.sdk-knowledge-document/v1",
-              "repository": repository,
-              "revision": sha,
-              "snapshot": {
-                  "snapshot_id": "snapshot_" + sha[:16],
-                  "repository": repository,
-                  "revision": sha,
-              },
-              "entities": [],
-              "tests": [],
-              "contracts": [],
-              "findings": [],
-          }
-          with open("sdk-knowledge.json", "w", encoding="utf-8") as fh:
-              json.dump(document, fh, indent=2)
-              fh.write("\n")
-          PY
+          HEAD_BRANCH="$(python -c 'import json; print(json.load(open("sdk/failed-run.json")).get("head_branch") or "unknown")')"
+          # The knowledge comes from the lookup step, or its absence is named.
+          if [ "${SDK_EVIDENCE}" = "present" ]; then
+            KNOWLEDGE=(--SDK-knowledge sdk-knowledge.json)
+            if [ "${SDK_BINDING}" = "merge_commit" ]; then
+              KNOWLEDGE+=(
+                --sdk-knowledge-for-head "${HEAD_SHA}"
+                --sdk-knowledge-commit sdk/knowledge-commit.json
+              )
+            elif [ "${SDK_BINDING}" != "direct" ]; then
+              echo "::error::unexpected SDK binding '${SDK_BINDING}'"
+              exit 1
+            fi
+          else
+            KNOWLEDGE=(--no-sdk-evidence "${SDK_ABSENCE_REASON}")
+          fi
           # Byte order, the same order the acquire step counted in.
           export LC_ALL=C
           shopt -s nullglob
@@ -267,7 +289,7 @@ jobs:
             name="$(basename "${bundle}")"
             l9-debt-resolver build-feedback-event \
               --evidence-bundle "${bundle}" \
-              --SDK-knowledge sdk-knowledge.json \
+              "${KNOWLEDGE[@]}" \
               --repository "${REPOSITORY}" \
               --run-id "${RUN_ID}" \
               --branch "${HEAD_BRANCH}" \

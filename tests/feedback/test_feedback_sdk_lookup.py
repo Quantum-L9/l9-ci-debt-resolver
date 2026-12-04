@@ -20,6 +20,7 @@ pull-request merge commit, not the head, and is carried through unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import zipfile
@@ -34,6 +35,7 @@ from tests.feedback.test_feedback_workflow_bundles import (
     ROOT,
     _bundle,
     _Job,
+    _validate,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -79,6 +81,10 @@ def _archive(tmp_path: Path, members: dict[str, bytes]) -> Path:
     return path
 
 
+def _merge_commit(revision: str, *parents: str) -> dict[str, Any]:
+    return {"sha": revision, "parents": [{"sha": parent} for parent in parents]}
+
+
 def _serve(
     job: _Job,
     tmp_path: Path,
@@ -88,6 +94,12 @@ def _serve(
     archive: Path | None = None,
 ) -> None:
     job.routes[RUNS] = {"workflow_runs": runs}
+    # The witness bundle was analysed at the merge of HEAD_SHA into the base.
+    job.routes[f"commits/{WITNESS_REVISION}"] = _merge_commit(
+        WITNESS_REVISION, "b" * 40, HEAD_SHA
+    )
+    native = json.loads(NATIVE.read_text("utf-8"))["snapshot"]["revision"]
+    job.routes[f"commits/{native}"] = _merge_commit(native, "b" * 40, HEAD_SHA)
     for run_id, items in (artifacts or {}).items():
         for item in items:
             route = f"actions/runs/{run_id}/artifacts?name={item['name']}&per_page=100"
@@ -262,3 +274,136 @@ def test_an_artifact_without_a_finding_bundle_is_an_absence(
     assert outputs["sdk-evidence"] == "absent"
     assert outputs["sdk-absence-reason"] == reason
     assert job.invocations("build-sdk-knowledge") == []
+
+
+def _served_witness(tmp_path: Path, bundle: bytes | None = None) -> _Job:
+    job = _job(tmp_path)
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(46599440582)],
+        artifacts={
+            46599440582: [
+                {"id": 15462163690, "name": _artifact_name(46599440582)},
+            ]
+        },
+        archive=_archive(tmp_path, {MEMBER: bundle or WITNESS.read_bytes()}),
+    )
+    return job
+
+
+def test_a_merge_commit_of_the_head_binds_the_knowledge(tmp_path: Path) -> None:
+    job = _served_witness(tmp_path)
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "present"
+    assert outputs["sdk-binding"] == "merge_commit"
+    commit = json.loads((job.root / "sdk" / "knowledge-commit.json").read_text())
+    assert commit["sha"] == WITNESS_REVISION
+
+
+def test_knowledge_at_the_head_itself_needs_no_binding(tmp_path: Path) -> None:
+    bundle = json.loads(WITNESS.read_text("utf-8"))
+    bundle["snapshot"]["revision"] = HEAD_SHA
+    bundle["snapshot"]["snapshot_id"] = HEAD_SHA
+    job = _served_witness(tmp_path, json.dumps(bundle).encode())
+
+    outputs = job.run()
+
+    assert outputs["sdk-binding"] == "direct"
+    assert not (job.root / "sdk" / "knowledge-commit.json").exists()
+    (built,) = job.invocations("build-feedback-event")
+    assert job.flag(built, "--SDK-knowledge") == "sdk-knowledge.json"
+    assert "--sdk-knowledge-for-head" not in built
+
+
+@pytest.mark.parametrize(
+    ("commit", "reason"),
+    [
+        # The head is not a parent: some other commit's analysis.
+        (_merge_commit(WITNESS_REVISION, "b" * 40, "c" * 40), "revision_unbound"),
+        # One parent is not a merge commit, even if it is the head.
+        (_merge_commit(WITNESS_REVISION, HEAD_SHA), "revision_unbound"),
+        # The commit could not be read: the relation is never assumed.
+        (None, "revision_binding_unverified"),
+    ],
+)
+def test_knowledge_that_cannot_be_bound_to_the_head_is_an_absence(
+    tmp_path: Path, commit: dict[str, Any] | None, reason: str
+) -> None:
+    job = _served_witness(tmp_path)
+    if commit is None:
+        del job.routes[f"commits/{WITNESS_REVISION}"]
+    else:
+        job.routes[f"commits/{WITNESS_REVISION}"] = commit
+
+    outputs = job.run()
+
+    assert outputs["sdk-evidence"] == "absent"
+    assert outputs["sdk-absence-reason"] == reason
+    (built,) = job.invocations("build-feedback-event")
+    assert job.flag(built, "--no-sdk-evidence") == reason
+    (event,) = job.published_events()
+    assert f"no SDK evidence: {reason}" in event["limitations"]
+
+
+def test_the_witness_reaches_the_published_event_bound_to_its_head(
+    tmp_path: Path,
+) -> None:
+    job = _served_witness(tmp_path)
+
+    job.run()
+
+    (built,) = job.invocations("build-feedback-event")
+    assert job.flag(built, "--SDK-knowledge") == "sdk-knowledge.json"
+    assert job.flag(built, "--sdk-knowledge-for-head") == HEAD_SHA
+    assert job.flag(built, "--sdk-knowledge-commit") == "sdk/knowledge-commit.json"
+    (event,) = job.published_events()
+    _validate(event)
+    merge = hashlib.sha256(WITNESS_REVISION.encode()).hexdigest()
+    head = hashlib.sha256(HEAD_SHA.encode()).hexdigest()
+    assert (
+        f"sdk evidence bound via PR merge commit sha256:{merge} (parent sha256:{head})"
+    ) in event["limitations"]
+    assert not any(item.startswith("no SDK evidence") for item in event["limitations"])
+
+
+def test_a_run_without_analysis_publishes_an_explicit_absence(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    _serve(job, tmp_path, runs=[])
+
+    job.run()
+
+    assert not (job.root / "sdk-knowledge.json").exists()
+    (event,) = job.published_events()
+    _validate(event)
+    assert "no SDK evidence: no_analysis_run" in event["limitations"]
+    assert event["correlation"]["finding_ids"] == []
+
+
+def test_bundle_findings_reach_the_event_correlation(tmp_path: Path) -> None:
+    # The failed log names a file the native bundle has a finding in, so the
+    # finding is correlated into the event (E09 on a fixture; a real failed run
+    # with a non-empty bundle is still needed for acceptance).
+    log = (
+        'File "/home/runner/work/repo/repo/src/pr_repair/repair/repair_executor.py", '
+        "line 60, in run\n"
+        "RuntimeError: repair failed\n"
+        "Error: Process completed with exit code 1.\n"
+    )
+    job = _Job(tmp_path, [_bundle(log=log, job_id="200")])
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(700)],
+        artifacts={700: [{"id": 9, "name": _artifact_name(700)}]},
+        archive=_archive(tmp_path, {MEMBER: NATIVE.read_bytes()}),
+    )
+
+    job.run()
+
+    (event,) = job.published_events()
+    _validate(event)
+    assert event["correlation"]["finding_ids"]
+    assert event["correlation"]["entity_count"] >= 1

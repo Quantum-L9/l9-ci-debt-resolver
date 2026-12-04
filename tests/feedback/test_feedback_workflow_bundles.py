@@ -258,8 +258,14 @@ class _Job:
             return known[expression]
         if expression.startswith("secrets."):
             return self.secrets[expression.removeprefix("secrets.")]
-        if expression.startswith("steps.acquire.outputs."):
-            return self.outputs()[expression.removeprefix("steps.acquire.outputs.")]
+        step_output = re.fullmatch(
+            r"steps\.(acquire|sdk)\.outputs\.([\w-]+)", expression
+        )
+        if step_output:
+            # Every step appends to the one GITHUB_OUTPUT file here, and the
+            # step outputs have distinct names, so one map serves both ids. A
+            # skipped step's output is the empty string, as on GitHub.
+            return self.outputs().get(step_output.group(2), "")
         raise AssertionError(f"unmodelled workflow expression: {expression}")
 
     def invocations(self, command: str) -> list[list[str]]:
@@ -328,7 +334,10 @@ def test_one_bundle_is_built_exactly_as_before(tmp_path: Path) -> None:
 
     (built,) = job.invocations("build-feedback-event")
     assert Path(job.flag(built, "--evidence-bundle")).name == "evidence_001.json"
-    assert job.flag(built, "--SDK-knowledge") == "sdk-knowledge.json"
+    # No L9 Analysis run is served here, so the absence is named, never a
+    # hand-written empty knowledge document.
+    assert job.flag(built, "--no-sdk-evidence") == "no_analysis_run"
+    assert "--SDK-knowledge" not in built
     assert job.flag(built, "--repository") == REPOSITORY
     assert job.flag(built, "--run-id") == RUN_ID
     assert job.flag(built, "--branch") == "main"
