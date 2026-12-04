@@ -14,6 +14,7 @@ from l9_debt_resolver.classification.models import ClassificationTrace
 from l9_debt_resolver.contracts.errors import SchemaValidationError
 from l9_debt_resolver.contracts.models import CIRunEvidence
 from l9_debt_resolver.feedback.http_transport import HTTPSFeedbackTransport
+from l9_debt_resolver.remediation.errors import ValidationFailedError
 from tests.correlation.test_service import SDK_document
 from tests.feedback.test_file_transport import event
 from tests.runtime.test_remediation_rollback import plan, trace
@@ -98,8 +99,23 @@ def _ci_run_evidence_document() -> dict[str, Any]:
     ).as_dict()
 
 
-def _sdk_validation_document() -> dict[str, Any]:
-    return {
+# The original failure is observed, not asserted: it fails on the unpatched
+# ``value = 'old'`` and passes once the plan writes ``value = 'new'``.
+_REPRODUCES_ORIGINAL_FAILURE = [
+    "python3",
+    "-c",
+    "import pathlib; raise SystemExit("
+    "0 if \"'new'\" in pathlib.Path('src/app.py').read_text() else 1)",
+]
+_NEVER_FAILS = ["python3", "-c", "raise SystemExit(0)"]
+
+
+def _sdk_validation_document(
+    *,
+    original_failure: list[str] | None = None,
+    supplied_result_id: str | None = None,
+) -> dict[str, Any]:
+    document: dict[str, Any] = {
         "schema_version": "l9.sdk-validation-document/v1",
         "validation_plan": {
             "validation_plan_id": "validation-plan-1",
@@ -112,7 +128,7 @@ def _sdk_validation_document() -> dict[str, Any]:
                 {
                     "step_id": "original",
                     "kind": "original_failure",
-                    "command": ["python3", "-c", "raise SystemExit(0)"],
+                    "command": original_failure or _REPRODUCES_ORIGINAL_FAILURE,
                 },
                 {
                     "step_id": "test",
@@ -127,8 +143,10 @@ def _sdk_validation_document() -> dict[str, Any]:
                 {"step_id": "graph", "kind": "graph_delta", "command": None},
             ],
         },
-        "validation_result_id": "validation-result-1",
     }
+    if supplied_result_id is not None:
+        document["validation_result_id"] = supplied_result_id
+    return document
 
 
 def _write(path: Path, value: Any) -> Path:
@@ -297,6 +315,63 @@ def test_remediate_offline(
     assert payload["status"] == "validated"
     assert code == 0
     assert target.read_text(encoding="utf-8") == "value = 'new'\n"
+    transcript = payload["validation_transcript"]
+    # The result identity is minted by Resolver from observed steps.
+    assert transcript["validation_result_id"].startswith("validation_result_")
+    assert transcript["steps"][0]["step_id"] == "original:pre_patch"
+    assert transcript["steps"][0]["exit_code"] == 1
+
+
+@pytest.mark.parametrize(
+    ("sdk_overrides", "plan_contract_ids"),
+    [
+        pytest.param(
+            {"original_failure": _NEVER_FAILS}, (), id="never-reproducing-failure"
+        ),
+        pytest.param(
+            {"supplied_result_id": "validation-result-1"},
+            (),
+            id="supplied-result-id",
+        ),
+        pytest.param({}, ("contract-1",), id="unobservable-contract-ids"),
+    ],
+)
+def test_remediate_offline_rejects_unproven_repair(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sdk_overrides: dict[str, Any],
+    plan_contract_ids: tuple[str, ...],
+) -> None:
+    workspace = tmp_path / "workspace"
+    target = workspace / "src/app.py"
+    target.parent.mkdir(parents=True)
+    before = "value = 'old'\n"
+    target.write_text(before, encoding="utf-8")
+    trace_path = _write(tmp_path / "trace.json", trace().as_dict())
+    plan_path = _write(
+        tmp_path / "plan.json",
+        _remediation_plan_document(before, expected_contract_ids=plan_contract_ids),
+    )
+    sdk_path = _write(
+        tmp_path / "sdk-validation.json",
+        _sdk_validation_document(**sdk_overrides),
+    )
+    with pytest.raises(ValidationFailedError):
+        _run(
+            monkeypatch,
+            [
+                "remediate-offline",
+                "--workspace",
+                str(workspace),
+                "--classification-trace",
+                str(trace_path),
+                "--remediation-plan",
+                str(plan_path),
+                "--SDK-validation",
+                str(sdk_path),
+            ],
+        )
+    assert target.read_text(encoding="utf-8") == before
 
 
 def test_publish_feedback(
@@ -373,7 +448,11 @@ def test_feedback_transport_https_with_token(
     assert isinstance(transport, HTTPSFeedbackTransport)
 
 
-def _remediation_plan_document(before: str) -> dict[str, Any]:
+def _remediation_plan_document(
+    before: str,
+    *,
+    expected_contract_ids: tuple[str, ...] = (),
+) -> dict[str, Any]:
     source = plan(before)
     operation = source.operations[0]
     return {
@@ -400,7 +479,9 @@ def _remediation_plan_document(before: str) -> dict[str, Any]:
         ],
         "expected_changed_paths": list(source.expected_changed_paths),
         "expected_package_boundaries": list(source.expected_package_boundaries),
-        "expected_contract_ids": list(source.expected_contract_ids),
+        # Resolver observes no contract ids, so a plan that expects them is
+        # unverifiable (unavailable); the known-good plan declares none.
+        "expected_contract_ids": list(expected_contract_ids),
         "expected_dependency_edges": list(source.expected_dependency_edges),
         "validation_plan_id": source.validation_plan_id,
         "approval": None,
