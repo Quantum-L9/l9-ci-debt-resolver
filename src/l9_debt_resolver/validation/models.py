@@ -19,6 +19,10 @@ class SDKValidationPlan:
     steps: tuple[ValidationStep, ...]
     full_gate_required: bool
     limitations: tuple[str, ...]
+    # A result identity the plan's source asserted. Result identities are
+    # minted by Resolver from observed steps, so a supplied one fails
+    # validation instead of being echoed.
+    supplied_result_id: str | None = None
 
 
 @dataclass(frozen=True)

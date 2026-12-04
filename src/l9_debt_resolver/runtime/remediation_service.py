@@ -53,6 +53,14 @@ class RemediationService:
             plan=remediation_plan,
             bounds=self._bounds,
         )
+        resolved_root = str(workspace_root.resolve())
+        # Observed before the patch touches the tree: the original failure
+        # must reproduce here, and the import graph is read from these bytes.
+        baseline = await self._validation.observe_baseline(
+            workspace_root=resolved_root,
+            classification_trace=classification_trace,
+            remediation_plan=remediation_plan,
+        )
         transaction = WorkspaceTransaction(
             workspace_root=workspace_root,
             bounds=self._bounds,
@@ -60,8 +68,8 @@ class RemediationService:
         transaction_result = transaction.apply(remediation_plan)
         try:
             transcript = await self._validation.validate(
-                workspace_root=str(workspace_root.resolve()),
-                classification_trace=(classification_trace),
+                workspace_root=resolved_root,
+                baseline=baseline,
                 remediation_plan=remediation_plan,
                 transaction=transaction_result,
             )
