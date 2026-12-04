@@ -250,6 +250,20 @@ async def test_real_bounded_repair_passes_with_rederivable_receipt(
     # validation_result_id is SDK-owned: Resolver never mints it, and with no
     # SDK-issued result it is reported unavailable.
     assert transcript["validation_result_id"] is None
+    # The independent verification is exposed under its own, Resolver-owned
+    # name, re-derivable from the transcript document.
+    record = result.as_dict()
+    assert record["resolver_validation_receipt_id"] == (
+        derive_resolver_validation_receipt_id(
+            validation_plan_id=transcript["validation_plan_id"],
+            steps=steps,
+            graph_delta=transcript["graph_delta"],
+        )
+    )
+    assert record["resolver_validation_receipt_id"].startswith(
+        "resolver_validation_receipt_"
+    )
+    assert "validation_result_id" not in record
     assert SDK_RESULT_UNAVAILABLE in transcript["limitations"]
     assert transcript["graph_delta"]["changed_dependency_edges"] == []
     assert NON_AUTHORITATIVE_LIMITATION in transcript["limitations"]

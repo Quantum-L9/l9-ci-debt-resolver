@@ -99,6 +99,9 @@ class RemediationService:
                 validation_transcript=(transcript.as_dict()),
                 rolled_back=False,
                 limitations=transcript.limitations,
+                resolver_validation_receipt_id=(
+                    transcript.resolver_validation_receipt_id
+                ),
             )
         except BaseException:
             # BaseException, not Exception: this is an async path, and
