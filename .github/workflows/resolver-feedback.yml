@@ -118,21 +118,46 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${REPOSITORY}/$1"
           }
+          # The lookup is evidence about the failure, never a precondition for
+          # reporting it: an API error, a vanished artifact or a bundle the
+          # resolver cannot read records a reason and the feedback still goes.
+          absent() {
+            echo "::warning::no SDK evidence: $1"
+            python - "$1" <<'PY'
+          import json, sys
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup.update(status="absent", reason=sys.argv[1])
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          }
+          lookup_status() {
+            python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])'
+          }
           mkdir -p sdk
           api "actions/runs/${RUN_ID}" > sdk/failed-run.json
           HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/failed-run.json"))["head_sha"])')"
-          api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json
+          python - "${HEAD_SHA}" <<'PY'
+          import json, sys
+          lookup = {"head_sha": sys.argv[1], "status": "absent", "reason": "lookup_unavailable"}
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          if ! api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json; then
+            echo '{"workflow_runs": null}' > sdk/analysis-runs.json
+          fi
           python - "${HEAD_SHA}" <<'PY'
           import json, sys
           head_sha = sys.argv[1]
           workflow = ".github/workflows/l9-analysis.yml"
+          listed = json.load(open("sdk/analysis-runs.json")).get("workflow_runs")
           runs = [
               run
-              for run in json.load(open("sdk/analysis-runs.json"))["workflow_runs"]
+              for run in listed or []
               if run.get("path") == workflow and run.get("head_sha") == head_sha
           ]
           lookup = {"head_sha": head_sha, "status": "absent", "reason": "no_analysis_run"}
-          if runs:
+          if listed is None:
+              lookup["reason"] = "lookup_unavailable"
+          elif runs:
               run = max(runs, key=lambda item: item["id"])
               attempt = run.get("run_attempt") or 1
               lookup.update(
@@ -148,20 +173,23 @@ jobs:
                   lookup.update(status="pending", reason=None)
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
-          if [ "$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')" = "pending" ]; then
+          if [ "$(lookup_status)" = "pending" ]; then
             ANALYSIS_RUN_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["analysis_run_id"])')"
             ARTIFACT_NAME="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_name"])')"
-            api "actions/runs/${ANALYSIS_RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" > sdk/artifacts.json
+            if ! api "actions/runs/${ANALYSIS_RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" > sdk/artifacts.json; then
+              echo '{"artifacts": null}' > sdk/artifacts.json
+            fi
             python - <<'PY'
           import json
           lookup = json.load(open("sdk/lookup.json"))
+          listed = json.load(open("sdk/artifacts.json")).get("artifacts")
           artifacts = [
-              item
-              for item in json.load(open("sdk/artifacts.json"))["artifacts"]
-              if item.get("name") == lookup["artifact_name"]
+              item for item in listed or [] if item.get("name") == lookup["artifact_name"]
           ]
           live = [item for item in artifacts if not item.get("expired")]
-          if live:
+          if listed is None:
+              lookup.update(status="absent", reason="lookup_unavailable")
+          elif live:
               lookup["artifact_id"] = live[0]["id"]
           else:
               lookup.update(
@@ -171,9 +199,12 @@ jobs:
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
           fi
-          if [ "$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')" = "pending" ]; then
+          if [ "$(lookup_status)" = "pending" ]; then
             ARTIFACT_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_id"])')"
-            api "actions/artifacts/${ARTIFACT_ID}/zip" > sdk/artifact.zip
+            if ! api "actions/artifacts/${ARTIFACT_ID}/zip" > sdk/artifact.zip; then
+              # Listed live but gone at download (expiry race) or refused.
+              : > sdk/artifact.zip
+            fi
             # Only the finding bundle is read out of the archive; nothing is
             # extracted to disk by name, and an evidence bundle can never reach
             # the finding-bundle adapter from here.
@@ -181,6 +212,10 @@ jobs:
           import json, zipfile
           member = "l9/pr-semgrep/finding-bundle.json"
           lookup = json.load(open("sdk/lookup.json"))
+          if not zipfile.is_zipfile("sdk/artifact.zip"):
+              lookup.update(status="absent", reason="artifact_download_failed")
+              json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+              raise SystemExit(0)
           with zipfile.ZipFile("sdk/artifact.zip") as archive:
               names = set(archive.namelist())
               if member in names:
@@ -198,11 +233,13 @@ jobs:
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
           fi
-          STATUS="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')"
-          if [ "${STATUS}" = "present" ]; then
-            l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
+          if [ "$(lookup_status)" = "present" ] && ! l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
               --repository "${REPOSITORY}" \
-              --output sdk-knowledge.json
+              --output sdk-knowledge.json; then
+            rm -f sdk-knowledge.json
+            absent knowledge_build_failed
+          fi
+          if [ "$(lookup_status)" = "present" ]; then
             ANALYSIS_REVISION="$(python -c 'import json; print(json.load(open("sdk/lookup.json")).get("analysis_revision") or "")')"
             if [ "${ANALYSIS_REVISION}" = "${HEAD_SHA}" ]; then
               BINDING=direct

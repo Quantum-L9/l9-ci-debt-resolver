@@ -76,6 +76,9 @@ NO_SDK_EVIDENCE_REASONS = (
     "artifact_not_a_finding_bundle",
     "revision_unbound",
     "revision_binding_unverified",
+    "lookup_unavailable",
+    "artifact_download_failed",
+    "knowledge_build_failed",
 )
 
 

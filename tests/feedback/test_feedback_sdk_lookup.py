@@ -445,3 +445,55 @@ def test_audit_an_unreachable_sdk_lookup_still_publishes_the_feedback(
 
     (event,) = job.published_events()
     _validate(event)
+
+
+@pytest.mark.parametrize(
+    ("failing_route", "reason"),
+    [
+        (RUNS, "lookup_unavailable"),
+        (
+            f"actions/runs/701/artifacts?name={_artifact_name(701)}&per_page=100",
+            "lookup_unavailable",
+        ),
+        ("actions/artifacts/5/zip", "artifact_download_failed"),
+    ],
+)
+def test_each_lookup_api_failure_is_a_named_absence(
+    tmp_path: Path, failing_route: str, reason: str
+) -> None:
+    job = _job(tmp_path)
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(701)],
+        artifacts={701: [{"id": 5, "name": _artifact_name(701)}]},
+        archive=_archive(tmp_path, {MEMBER: WITNESS.read_bytes()}),
+    )
+    del job.routes[failing_route]
+
+    outputs = job.run()
+
+    assert outputs["sdk-evidence"] == "absent"
+    assert outputs["sdk-absence-reason"] == reason
+    assert job.invocations("build-sdk-knowledge") == []
+    (event,) = job.published_events()
+    _validate(event)
+
+
+def test_a_bundle_the_resolver_cannot_read_is_a_named_absence(
+    tmp_path: Path,
+) -> None:
+    # Declares l9.finding-bundle/v1 but has no snapshot revision, which
+    # build-sdk-knowledge refuses: the feedback still goes out.
+    bundle = json.loads(WITNESS.read_text("utf-8"))
+    del bundle["snapshot"]["revision"]
+    job = _served_witness(tmp_path, json.dumps(bundle).encode())
+
+    outputs = job.run()
+
+    assert outputs["sdk-evidence"] == "absent"
+    assert outputs["sdk-absence-reason"] == "knowledge_build_failed"
+    assert len(job.invocations("build-sdk-knowledge")) == 1
+    assert not (job.root / "sdk-knowledge.json").exists()
+    (event,) = job.published_events()
+    _validate(event)
