@@ -497,3 +497,33 @@ def test_a_bundle_the_resolver_cannot_read_is_a_named_absence(
     assert not (job.root / "sdk-knowledge.json").exists()
     (event,) = job.published_events()
     _validate(event)
+
+
+# Audit #86 recheck at 91945eec (auditor-2): the first lookup call, the failed
+# run itself (`actions/runs/<run-id>`, read for head_sha and head_branch), is
+# still `api ... > sdk/failed-run.json` under set -euo pipefail, and "Build
+# feedback event" reads head_branch from that file. One transient API error
+# there still drops the run's feedback, the same finding as before. A bundle
+# member that is not JSON aborts the step the same way.
+@pytest.mark.parametrize("case", ["failed_run_unreachable", "bundle_not_json"])
+def test_audit_recheck_no_lookup_failure_drops_the_feedback(
+    tmp_path: Path, case: str
+) -> None:
+    job = _job(tmp_path)
+    member = WITNESS.read_bytes() if case != "bundle_not_json" else b"{not json"
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(701)],
+        artifacts={701: [{"id": 5, "name": _artifact_name(701)}]},
+        archive=_archive(tmp_path, {MEMBER: member}),
+    )
+    if case == "failed_run_unreachable":
+        from tests.feedback import test_feedback_workflow_bundles as workflow
+
+        del job.routes[f"actions/runs/{workflow.RUN_ID}"]
+
+    job.run()
+
+    (event,) = job.published_events()
+    _validate(event)
