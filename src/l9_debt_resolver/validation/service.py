@@ -192,6 +192,11 @@ class ValidationService:
             # not satisfied.
             unavailable.append(CONTRACT_DELTA_UNOBSERVED)
 
+        # The pre-patch run may have cached bytecode of the unpatched modules.
+        # A repair that keeps a file's size within the same mtime second
+        # leaves that cache valid by Python's own check, so the post-patch run
+        # would execute the old code. Drop the cache of every changed module.
+        _invalidate_bytecode(Path(workspace_root), transaction.changed_paths)
         post_patch: list[ValidationStepResult] = []
         if not failures and not incomplete and not unavailable:
             for step in sdk_plan.steps:
@@ -302,6 +307,24 @@ def _observe_graph_delta(
         ),
         problems,
     )
+
+
+def _invalidate_bytecode(root: Path, changed_paths: tuple[str, ...]) -> None:
+    """Remove cached bytecode of changed Python modules under ``root``."""
+    resolved_root = root.resolve()
+    for path in changed_paths:
+        source = (resolved_root / path).resolve()
+        if source.suffix != ".py":
+            continue
+        try:
+            source.relative_to(resolved_root)
+        except ValueError:
+            continue
+        cache = source.parent / "__pycache__"
+        if not cache.is_dir():
+            continue
+        for compiled in cache.glob(f"{source.stem}.*.pyc"):
+            compiled.unlink(missing_ok=True)
 
 
 def _graph_step_result(

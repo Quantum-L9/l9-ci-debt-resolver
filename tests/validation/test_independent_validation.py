@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -277,6 +278,43 @@ async def test_declared_import_is_an_observed_edge(tmp_path: Path) -> None:
     delta = result.validation_transcript["graph_delta"]
     assert delta["changed_dependency_edges"] == ["+calc.ops->math"]
     assert delta["changed_package_boundaries"] == ["math"]
+
+
+@pytest.mark.asyncio
+async def test_stale_bytecode_from_pre_patch_run_cannot_mask_the_repair(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The pre-patch run writes bytecode of the broken module. The repair keeps
+    # the file size; restoring the original mtime makes the cache look valid
+    # to Python, exactly as a same-second patch does in CI.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    from l9_debt_resolver.remediation.policy import RemediationBounds
+    from l9_debt_resolver.remediation.transaction import WorkspaceTransaction
+
+    root = _repo(tmp_path)
+    plan = _plan()
+    service = ValidationService(_gateway(tmp_path, _document()))
+    workspace = str(root.resolve())
+    baseline = await service.observe_baseline(
+        workspace_root=workspace,
+        classification_trace=_trace(),
+        remediation_plan=plan,
+    )
+    assert list((root / "src/calc/__pycache__").glob("ops.*.pyc"))
+    target = root / TARGET
+    before_stat = target.stat()
+    transaction = WorkspaceTransaction(workspace_root=root, bounds=RemediationBounds())
+    applied = transaction.apply(plan)
+    assert target.stat().st_size == before_stat.st_size
+    os.utime(target, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
+    transcript = await service.validate(
+        workspace_root=workspace,
+        baseline=baseline,
+        remediation_plan=plan,
+        transaction=applied,
+    )
+    assert transcript.result == "passed", transcript.limitations
 
 
 # --- known-bad ---------------------------------------------------------------
