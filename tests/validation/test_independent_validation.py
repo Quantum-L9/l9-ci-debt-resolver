@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,7 @@ REPRO = [
     "python3",
     "-c",
     "import sys; sys.path.insert(0, 'src'); "
-    "from calc.ops import add; raise SystemExit(0 if add(2, 3) == 5 else 1)",
+    + "from calc.ops import add; raise SystemExit(0 if add(2, 3) == 5 else 1)",
 ]
 ALWAYS_PASSES = ["python3", "-c", "raise SystemExit(0)"]
 
@@ -411,6 +412,29 @@ async def test_document_cannot_pass_graph_step(tmp_path: Path) -> None:
         await gateway.execute_validation_step(
             workspace_root=str(tmp_path), step=graph_step
         )
+
+
+@pytest.mark.asyncio
+async def test_unexpected_sibling_submodule_import_fails(tmp_path: Path) -> None:
+    # ``from . import x`` where ``calc`` is already imported: the new edge is
+    # to the submodule, not to the package.
+    root = _repo(tmp_path)
+    (root / "src/calc/safe.py").write_text("", encoding="utf-8")
+    (root / "src/calc/unexpected.py").write_text("", encoding="utf-8")
+    broken = "from . import safe\n" + BROKEN
+    (root / TARGET).write_text(broken, encoding="utf-8")
+    replacement = "    from . import unexpected\n    return a + b\n"
+    base = _plan(replacement=replacement)
+    operation = replace(
+        base.operations[0],
+        expected_file_sha256=hashlib.sha256(broken.encode("utf-8")).hexdigest(),
+    )
+    plan = replace(base, operations=(operation,))
+    transcript = await _transcript(root, _gateway(tmp_path, _document()), plan)
+    assert transcript.result == "failed"
+    assert transcript.graph_delta.changed_dependency_edges == (
+        "+calc.ops->calc.unexpected",
+    )
 
 
 # --- graph analysis ------------------------------------------------------------

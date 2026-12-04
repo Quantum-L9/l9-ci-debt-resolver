@@ -105,7 +105,7 @@ _REPRODUCES_ORIGINAL_FAILURE = [
     "python3",
     "-c",
     "import pathlib; raise SystemExit("
-    "0 if \"'new'\" in pathlib.Path('src/app.py').read_text() else 1)",
+    + "0 if \"'new'\" in pathlib.Path('src/app.py').read_text() else 1)",
 ]
 _NEVER_FAILS = ["python3", "-c", "raise SystemExit(0)"]
 

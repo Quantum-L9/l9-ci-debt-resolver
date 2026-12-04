@@ -12,7 +12,7 @@ Contract identities are not analysed here.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -71,8 +71,18 @@ def _resolve_relative(
     return ".".join(base)
 
 
-def file_import_edges(path: str, source: str) -> frozenset[tuple[str, str]]:
-    """Return the import edges of one Python source file."""
+def file_import_edges(
+    path: str,
+    source: str,
+    module_exists: Callable[[str], bool] | None = None,
+) -> frozenset[tuple[str, str]]:
+    """Return the import edges of one Python source file.
+
+    ``from X import name`` always yields an edge to ``X``. When
+    ``module_exists`` reports ``X.name`` as a module of the observed tree, it
+    also yields an edge to ``X.name``: importing a further submodule of the
+    same package is a new dependency even though ``X`` is already imported.
+    """
     importer = module_name(path)
     if importer is None:
         return frozenset()
@@ -98,6 +108,12 @@ def file_import_edges(path: str, source: str) -> frozenset[tuple[str, str]]:
             else:  # pragma: no cover - ast never yields this
                 continue
             edges.add((importer, imported))
+            if module_exists is None:
+                continue
+            for alias in node.names:
+                candidate = f"{imported}.{alias.name}"
+                if alias.name != "*" and module_exists(candidate):
+                    edges.add((importer, candidate))
     return frozenset(edges)
 
 
@@ -124,8 +140,24 @@ def observe_import_graph(root: Path, paths: Iterable[str]) -> ImportGraph:
             source = target.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
             raise GraphAnalysisError(f"cannot read {path}: {error}") from error
-        edges.update(file_import_edges(path, source))
+        edges.update(
+            file_import_edges(path, source, _tree_module_lookup(resolved_root))
+        )
     return ImportGraph(paths=selected, edges=frozenset(edges))
+
+
+def _tree_module_lookup(root: Path) -> Callable[[str], bool]:
+    """Report whether a dotted module is a file of the tree under ``root``."""
+
+    def exists(module: str) -> bool:
+        parts = module.split(".")
+        for base in (root, root / "src"):
+            stem = base.joinpath(*parts)
+            if stem.with_suffix(".py").is_file() or (stem / "__init__.py").is_file():
+                return True
+        return False
+
+    return exists
 
 
 def format_edge(sign: str, edge: tuple[str, str]) -> str:
