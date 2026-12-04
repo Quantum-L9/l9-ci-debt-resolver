@@ -75,6 +75,9 @@ class RemediationExecutionResult:
     validation_transcript: dict[str, Any]
     rolled_back: bool
     limitations: tuple[str, ...]
+    # Resolver-owned receipt of the independent validation. It is never the
+    # SDK-owned validation_result_id (ADR-RESOLVER-002).
+    resolver_validation_receipt_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -87,4 +90,5 @@ class RemediationExecutionResult:
             "validation_transcript": (self.validation_transcript),
             "rolled_back": self.rolled_back,
             "limitations": list(self.limitations),
+            "resolver_validation_receipt_id": (self.resolver_validation_receipt_id),
         }
