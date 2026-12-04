@@ -134,13 +134,38 @@ jobs:
             python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])'
           }
           mkdir -p sdk
-          api "actions/runs/${RUN_ID}" > sdk/failed-run.json
-          HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/failed-run.json"))["head_sha"])')"
-          python - "${HEAD_SHA}" <<'PY'
-          import json, sys
-          lookup = {"head_sha": sys.argv[1], "status": "absent", "reason": "lookup_unavailable"}
+          if ! api "actions/runs/${RUN_ID}" > sdk/failed-run.json; then
+            echo "::warning::failed run ${RUN_ID} could not be read; head_sha comes from the evidence bundles"
+            echo '{}' > sdk/failed-run.json
+          fi
+          # head_sha keys the lookup. Acquisition wrote it into every evidence
+          # bundle from the same run, so it is the fallback when the run cannot
+          # be read; bundles that disagree are a defect, not a guess.
+          python - "${RUN_ID}" <<'PY'
+          import json, pathlib, sys
+          try:
+              run = json.load(open("sdk/failed-run.json"))
+          except ValueError:
+              run = {}
+          run = run if isinstance(run, dict) else {}
+          head_sha = run.get("head_sha")
+          if not head_sha:
+              revisions = {
+                  json.loads(path.read_text(encoding="utf-8"))["revision"]
+                  for path in pathlib.Path("evidence").glob("evidence_*.json")
+              }
+              if len(revisions) != 1:
+                  raise SystemExit(f"evidence bundles name {len(revisions)} revisions")
+              head_sha = revisions.pop()
+          lookup = {
+              "head_sha": head_sha,
+              "head_branch": run.get("head_branch") or "unknown",
+              "status": "absent",
+              "reason": "lookup_unavailable",
+          }
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
+          HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["head_sha"])')"
           if ! api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json; then
             echo '{"workflow_runs": null}' > sdk/analysis-runs.json
           fi
@@ -148,13 +173,17 @@ jobs:
           import json, sys
           head_sha = sys.argv[1]
           workflow = ".github/workflows/l9-analysis.yml"
-          listed = json.load(open("sdk/analysis-runs.json")).get("workflow_runs")
+          try:
+              listed = json.load(open("sdk/analysis-runs.json")).get("workflow_runs")
+          except (ValueError, AttributeError):
+              listed = None
           runs = [
               run
               for run in listed or []
               if run.get("path") == workflow and run.get("head_sha") == head_sha
           ]
-          lookup = {"head_sha": head_sha, "status": "absent", "reason": "no_analysis_run"}
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup.update(status="absent", reason="no_analysis_run")
           if listed is None:
               lookup["reason"] = "lookup_unavailable"
           elif runs:
@@ -182,7 +211,10 @@ jobs:
             python - <<'PY'
           import json
           lookup = json.load(open("sdk/lookup.json"))
-          listed = json.load(open("sdk/artifacts.json")).get("artifacts")
+          try:
+              listed = json.load(open("sdk/artifacts.json")).get("artifacts")
+          except (ValueError, AttributeError):
+              listed = None
           artifacts = [
               item for item in listed or [] if item.get("name") == lookup["artifact_name"]
           ]
@@ -220,8 +252,11 @@ jobs:
               names = set(archive.namelist())
               if member in names:
                   data = archive.read(member)
-                  bundle = json.loads(data)
-                  if bundle.get("schema") == "l9.finding-bundle/v1":
+                  try:
+                      bundle = json.loads(data)
+                  except ValueError:
+                      bundle = None
+                  if isinstance(bundle, dict) and bundle.get("schema") == "l9.finding-bundle/v1":
                       open("sdk/finding-bundle.json", "wb").write(data)
                       lookup.update(status="present", reason=None)
                       lookup["analysis_revision"] = (bundle.get("snapshot") or {}).get("revision")
@@ -281,6 +316,7 @@ jobs:
               fh.write(f"analysis-revision={lookup.get('analysis_revision') or ''}\n")
               fh.write(f"sdk-binding={lookup.get('binding') or ''}\n")
               fh.write(f"head-sha={lookup['head_sha']}\n")
+              fh.write(f"head-branch={lookup['head_branch']}\n")
           PY
 
       - name: Build feedback event
@@ -293,11 +329,11 @@ jobs:
           SDK_ABSENCE_REASON: ${{ steps.sdk.outputs.sdk-absence-reason }}
           SDK_BINDING: ${{ steps.sdk.outputs.sdk-binding }}
           HEAD_SHA: ${{ steps.sdk.outputs.head-sha }}
+          HEAD_BRANCH: ${{ steps.sdk.outputs.head-branch }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
         run: |
           set -euo pipefail
-          HEAD_BRANCH="$(python -c 'import json; print(json.load(open("sdk/failed-run.json")).get("head_branch") or "unknown")')"
           # Only flags the resolver at RESOLVER_REF accepts are used here. That
           # pin predates --no-sdk-evidence and --sdk-knowledge-for-head, so a
           # located bundle is passed only when it was analysed at the head

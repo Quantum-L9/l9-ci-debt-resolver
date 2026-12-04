@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from tests.feedback.test_feedback_workflow_bundles import (
     ASSERTION_LOG,
     HEAD_SHA,
     ROOT,
+    RUN_ID,
     _bundle,
     _Job,
     _validate,
@@ -525,5 +527,70 @@ def test_audit_recheck_no_lookup_failure_drops_the_feedback(
 
     job.run()
 
+    (event,) = job.published_events()
+    _validate(event)
+
+
+def test_an_unreadable_failed_run_keys_the_lookup_on_the_bundle_revision(
+    tmp_path: Path,
+) -> None:
+    job = _served_witness(tmp_path)
+    del job.routes[f"actions/runs/{RUN_ID}"]
+
+    outputs = job.run()
+
+    # Acquisition wrote the run's head_sha into every evidence bundle.
+    assert outputs["head-sha"] == HEAD_SHA
+    assert outputs["head-branch"] == "unknown"
+    assert outputs["sdk-evidence"] == "present"
+    (built,) = job.invocations("build-feedback-event")
+    assert job.flag(built, "--branch") == "unknown"
+    (event,) = job.published_events()
+    _validate(event)
+
+
+def test_bundles_that_disagree_on_the_revision_are_not_guessed_between(
+    tmp_path: Path,
+) -> None:
+    other = _bundle(log=ASSERTION_LOG, job_id="201")
+    other["revision"] = "e" * 40
+    job = _Job(tmp_path, [_bundle(log=ASSERTION_LOG, job_id="200"), other])
+    _serve(job, tmp_path, runs=[])
+    del job.routes[f"actions/runs/{RUN_ID}"]
+
+    with pytest.raises(subprocess.CalledProcessError):
+        job.run(until="Locate SDK finding bundle")
+    assert job.invocations("build-feedback-event") == []
+
+
+@pytest.mark.parametrize(
+    ("member", "reason"),
+    [
+        (b"{not json", "artifact_not_a_finding_bundle"),
+        (b"[]", "artifact_not_a_finding_bundle"),
+    ],
+)
+def test_a_bundle_member_that_is_not_a_json_object_is_a_named_absence(
+    tmp_path: Path, member: bytes, reason: str
+) -> None:
+    job = _served_witness(tmp_path, member)
+
+    outputs = job.run()
+
+    assert outputs["sdk-absence-reason"] == reason
+    assert job.invocations("build-sdk-knowledge") == []
+    (event,) = job.published_events()
+    _validate(event)
+
+
+def test_a_listing_that_is_not_json_is_lookup_unavailable(tmp_path: Path) -> None:
+    job = _served_witness(tmp_path)
+    garbage = tmp_path / "garbage.html"
+    garbage.write_text("<html>rate limited</html>", encoding="utf-8")
+    job.routes[RUNS] = {"file": str(garbage)}
+
+    outputs = job.run()
+
+    assert outputs["sdk-absence-reason"] == "lookup_unavailable"
     (event,) = job.published_events()
     _validate(event)
