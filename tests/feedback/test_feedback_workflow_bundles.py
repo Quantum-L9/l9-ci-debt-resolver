@@ -39,6 +39,21 @@ REPOSITORY = "Quantum-L9/example"
 RUN_ID = "46599440005"
 HEAD_SHA = "5ea41a6b" + "0" * 32
 USABLE_IF = "steps.acquire.outputs.usable == 'true'"
+# The build-feedback-event flags of the resolver at the workflow's RESOLVER_REF
+# (4e0ecf05). The workflow installs that revision, not this checkout, so a flag
+# outside this set fails at argument parsing on every real run. Advance it
+# together with RESOLVER_REF.
+PINNED_BUILD_FLAGS = {
+    "--evidence-bundle",
+    "--SDK-knowledge",
+    "--repository",
+    "--run-id",
+    "--branch",
+    "--provider",
+    "--attempt-number",
+    "--pseudonym-key-environment",
+    "--output",
+}
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 
 # Runs the real CLI for every command except the two that touch the network.
@@ -227,6 +242,9 @@ class _Job:
                 self._step(step)
             if name == until:
                 break
+        for args in self.invocations("build-feedback-event"):
+            flags = {arg for arg in args[1:] if arg.startswith("--")}
+            assert flags <= PINNED_BUILD_FLAGS, flags - PINNED_BUILD_FLAGS
         return self.outputs()
 
     def _step(self, step: dict[str, Any]) -> None:
@@ -334,10 +352,9 @@ def test_one_bundle_is_built_exactly_as_before(tmp_path: Path) -> None:
 
     (built,) = job.invocations("build-feedback-event")
     assert Path(job.flag(built, "--evidence-bundle")).name == "evidence_001.json"
-    # No L9 Analysis run is served here, so the absence is named, never a
-    # hand-written empty knowledge document.
-    assert job.flag(built, "--no-sdk-evidence") == "no_analysis_run"
-    assert "--SDK-knowledge" not in built
+    # No L9 Analysis run is served here; at the pinned resolver that keeps the
+    # pinned document (see test_feedback_sdk_lookup.py).
+    assert job.flag(built, "--SDK-knowledge") == "sdk-knowledge-pinned.json"
     assert job.flag(built, "--repository") == REPOSITORY
     assert job.flag(built, "--run-id") == RUN_ID
     assert job.flag(built, "--branch") == "main"
