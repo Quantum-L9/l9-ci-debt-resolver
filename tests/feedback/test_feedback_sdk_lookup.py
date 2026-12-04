@@ -1,0 +1,264 @@
+"""The feedback workflow finds the failed run's SDK evidence; it never writes it.
+
+At the pin, `resolver-feedback.yml` hand-wrote `findings: []` for every failed
+run, although the repository's own L9 Analysis run uploads a real
+`l9.finding-bundle/v1` for the same head commit (campaign finding NF17). The
+"Locate SDK finding bundle" step replaces that with a lookup:
+
+    failed run head_sha
+    -> actions/runs?head_sha=<sha>, path == .github/workflows/l9-analysis.yml
+    -> artifact l9-semgrep-pr-semgrep-<run_id>-<attempt>
+    -> l9/pr-semgrep/finding-bundle.json
+    -> l9-debt-resolver build-sdk-knowledge
+
+Each way of not finding a bundle is an explicit absence with a reason. The
+fixture `l9-analysis-46599440582-finding-bundle.json` is the real bundle from
+Resolver L9 Analysis run 46599440582 (artifact 15462163690), the analysis of
+failed run 46599440005's head 5ea41a6b. Its snapshot.revision is the
+pull-request merge commit, not the head, and is carried through unchanged.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.feedback.test_feedback_workflow_bundles import (
+    ASSERTION_LOG,
+    HEAD_SHA,
+    ROOT,
+    _bundle,
+    _Job,
+)
+
+HERE = Path(__file__).resolve().parent
+WITNESS = HERE / "fixtures" / "l9-analysis-46599440582-finding-bundle.json"
+WITNESS_REVISION = "325237cfc457bce334ab59ffd6b3e0983565b47a"
+NATIVE = ROOT / "tests" / "fixtures" / "sdk" / "native-finding-bundle.json"
+ANALYSIS = ".github/workflows/l9-analysis.yml"
+MEMBER = "l9/pr-semgrep/finding-bundle.json"
+RUNS = f"actions/runs?head_sha={HEAD_SHA}&per_page=100"
+
+
+def _analysis_run(
+    run_id: int,
+    *,
+    attempt: int = 1,
+    conclusion: str | None = "success",
+    status: str = "completed",
+    path: str = ANALYSIS,
+    head_sha: str = HEAD_SHA,
+) -> dict[str, Any]:
+    return {
+        "id": run_id,
+        "run_attempt": attempt,
+        "status": status,
+        "conclusion": conclusion,
+        "path": path,
+        "head_sha": head_sha,
+        "event": "pull_request",
+    }
+
+
+def _artifact_name(run_id: int, attempt: int = 1) -> str:
+    return f"l9-semgrep-pr-semgrep-{run_id}-{attempt}"
+
+
+def _archive(tmp_path: Path, members: dict[str, bytes]) -> Path:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    path = tmp_path / "artifact.zip"
+    path.write_bytes(buffer.getvalue())
+    return path
+
+
+def _serve(
+    job: _Job,
+    tmp_path: Path,
+    *,
+    runs: list[dict[str, Any]],
+    artifacts: dict[int, list[dict[str, Any]]] | None = None,
+    archive: Path | None = None,
+) -> None:
+    job.routes[RUNS] = {"workflow_runs": runs}
+    for run_id, items in (artifacts or {}).items():
+        for item in items:
+            route = f"actions/runs/{run_id}/artifacts?name={item['name']}&per_page=100"
+            job.routes[route] = {"artifacts": items}
+            if archive is not None:
+                job.routes[f"actions/artifacts/{item['id']}/zip"] = {
+                    "file": str(archive)
+                }
+
+
+def _job(tmp_path: Path) -> _Job:
+    return _Job(tmp_path, [_bundle(log=ASSERTION_LOG, job_id="200")])
+
+
+def _knowledge(job: _Job) -> dict[str, Any]:
+    return json.loads((job.root / "sdk-knowledge.json").read_text("utf-8"))
+
+
+def test_the_witness_bundle_becomes_the_knowledge_document(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    archive = _archive(tmp_path, {MEMBER: WITNESS.read_bytes()})
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(46599440582)],
+        artifacts={
+            46599440582: [
+                {"id": 15462163690, "name": _artifact_name(46599440582)},
+            ]
+        },
+        archive=archive,
+    )
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "present"
+    assert outputs["sdk-absence-reason"] == ""
+    assert outputs["analysis-run-id"] == "46599440582"
+    assert outputs["head-sha"] == HEAD_SHA
+    # The analysed commit is recorded as it is, never rewritten to the head.
+    assert outputs["analysis-revision"] == WITNESS_REVISION
+    (built,) = job.invocations("build-sdk-knowledge")
+    assert built[1] == "sdk/finding-bundle.json"
+    document = _knowledge(job)
+    assert document["schema_version"] == "l9.sdk-knowledge-document/v1"
+    assert document["revision"] == WITNESS_REVISION
+    assert document["findings"] == []
+
+
+def test_findings_in_the_bundle_reach_the_knowledge_document(
+    tmp_path: Path,
+) -> None:
+    native = json.loads(NATIVE.read_text("utf-8"))
+    assert native["findings"], "fixture must carry findings"
+    job = _job(tmp_path)
+    archive = _archive(tmp_path, {MEMBER: NATIVE.read_bytes()})
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(700)],
+        artifacts={700: [{"id": 9, "name": _artifact_name(700)}]},
+        archive=archive,
+    )
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "present"
+    document = _knowledge(job)
+    assert len(document["findings"]) == len(native["findings"])
+    assert document["revision"] == native["snapshot"]["revision"]
+
+
+def test_the_latest_analysis_attempt_names_the_artifact(tmp_path: Path) -> None:
+    job = _job(tmp_path)
+    archive = _archive(tmp_path, {MEMBER: WITNESS.read_bytes()})
+    _serve(
+        job,
+        tmp_path,
+        runs=[
+            _analysis_run(600),
+            _analysis_run(701, attempt=2),
+            _analysis_run(800, path=".github/workflows/org-ci.yml"),
+            _analysis_run(900, head_sha="f" * 40),
+        ],
+        artifacts={701: [{"id": 11, "name": _artifact_name(701, 2)}]},
+        archive=archive,
+    )
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "present"
+    assert outputs["analysis-run-id"] == "701"
+
+
+@pytest.mark.parametrize(
+    ("runs", "artifacts", "reason"),
+    [
+        ([], {}, "no_analysis_run"),
+        (
+            [_analysis_run(800, path=".github/workflows/org-ci.yml")],
+            {},
+            "no_analysis_run",
+        ),
+        (
+            [_analysis_run(701, status="in_progress", conclusion=None)],
+            {},
+            "analysis_run_incomplete",
+        ),
+        (
+            [_analysis_run(701, conclusion="failure")],
+            {},
+            "analysis_run_not_successful",
+        ),
+        ([_analysis_run(701)], {701: []}, "artifact_missing"),
+        (
+            [_analysis_run(701)],
+            {701: [{"id": 5, "name": _artifact_name(701), "expired": True}]},
+            "artifact_expired",
+        ),
+    ],
+)
+def test_each_way_of_not_finding_a_bundle_is_an_explicit_absence(
+    tmp_path: Path,
+    runs: list[dict[str, Any]],
+    artifacts: dict[int, list[dict[str, Any]]],
+    reason: str,
+) -> None:
+    job = _job(tmp_path)
+    _serve(job, tmp_path, runs=runs, artifacts=artifacts)
+    for run_id, items in artifacts.items():
+        if not items:
+            route = (
+                f"actions/runs/{run_id}/artifacts?name={_artifact_name(run_id)}"
+                "&per_page=100"
+            )
+            job.routes[route] = {"artifacts": []}
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "absent"
+    assert outputs["sdk-absence-reason"] == reason
+    assert job.invocations("build-sdk-knowledge") == []
+    assert not (job.root / "sdk-knowledge.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("members", "reason"),
+    [
+        ({"l9/pr-semgrep/gate-result.json": b"{}"}, "artifact_missing_finding_bundle"),
+        # An evidence bundle where the finding bundle should be is refused: the
+        # finding-bundle adapter never sees an l9.evidence-bundle/v1.
+        (
+            {MEMBER: json.dumps(_bundle(log=ASSERTION_LOG, job_id="1")).encode()},
+            "artifact_not_a_finding_bundle",
+        ),
+    ],
+)
+def test_an_artifact_without_a_finding_bundle_is_an_absence(
+    tmp_path: Path, members: dict[str, bytes], reason: str
+) -> None:
+    job = _job(tmp_path)
+    _serve(
+        job,
+        tmp_path,
+        runs=[_analysis_run(701)],
+        artifacts={701: [{"id": 5, "name": _artifact_name(701)}]},
+        archive=_archive(tmp_path, members),
+    )
+
+    outputs = job.run(until="Locate SDK finding bundle")
+
+    assert outputs["sdk-evidence"] == "absent"
+    assert outputs["sdk-absence-reason"] == reason
+    assert job.invocations("build-sdk-knowledge") == []

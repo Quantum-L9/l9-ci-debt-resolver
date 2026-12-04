@@ -7,7 +7,8 @@ Intelligence as one event and the second failure was silently dropped.
 
 These tests execute the workflow's own `run:` scripts, read from the YAML, in a
 scratch directory. Only the steps that would leave the machine are stubbed:
-`acquire-github-run` (GitHub API), `curl` (GitHub API) and `publish-feedback`
+`acquire-github-run` (GitHub API), `curl` (GitHub API, served from
+`_Job.routes`) and `publish-feedback`
 (the Intelligence ingress). `build-feedback-event` is the real CLI, so every
 event checked here is the event the workflow would publish.
 
@@ -22,7 +23,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +66,28 @@ from l9_debt_resolver.cli import main
 
 sys.argv = ["l9-debt-resolver", *args]
 sys.exit(main())
+"""
+
+
+# Answers `curl -fsSL ... https://api.github.com/repos/<repo>/<route>` from the
+# routes file. A JSON value is printed; {"file": path} streams bytes; an unknown
+# route exits 22, which is what `curl -f` does on an HTTP error.
+CURL = """\
+import json, os, sys
+
+url = sys.argv[-1]
+with open(os.environ["SHIM_CURL_CALLS"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(url) + "\\n")
+prefix = "https://api.github.com/repos/" + os.environ["REPOSITORY"] + "/"
+routes = json.load(open(os.environ["SHIM_ROUTES"], encoding="utf-8"))
+if not url.startswith(prefix) or url[len(prefix):] not in routes:
+    sys.stderr.write("curl: (22) The requested URL returned error: 404\\n")
+    sys.exit(22)
+value = routes[url[len(prefix):]]
+if isinstance(value, dict) and set(value) == {"file"}:
+    sys.stdout.buffer.write(open(value["file"], "rb").read())
+else:
+    sys.stdout.write(json.dumps(value))
 """
 
 
@@ -149,11 +171,18 @@ class _Job:
         shim.write_text(f"#!{sys.executable}\n{SHIM}", encoding="utf-8")
         shim.chmod(0o755)
         curl = bin_dir / "curl"
-        run_json = json.dumps({"head_sha": HEAD_SHA, "head_branch": "main"})
-        curl.write_text(
-            f"#!/bin/sh\nprintf '%s' {shlex.quote(run_json)}\n", encoding="utf-8"
-        )
+        curl.write_text(f"#!{sys.executable}\n{CURL}", encoding="utf-8")
         curl.chmod(0o755)
+        self.routes_file = tmp_path / "routes.json"
+        self.routes: dict[str, Any] = {
+            f"actions/runs/{RUN_ID}": {
+                "id": int(RUN_ID),
+                "head_sha": HEAD_SHA,
+                "head_branch": "main",
+                "event": "pull_request",
+            },
+            f"actions/runs?head_sha={HEAD_SHA}&per_page=100": {"workflow_runs": []},
+        }
         (bin_dir / "python").symlink_to(sys.executable)
         self.calls = tmp_path / "calls.jsonl"
         self.calls.touch()
@@ -171,6 +200,8 @@ class _Job:
             "SHIM_CALLS": str(self.calls),
             "SHIM_FIXTURES": str(fixtures),
             "SHIM_TERMINAL_STATE": "evidence_ready",
+            "SHIM_ROUTES": str(self.routes_file),
+            "SHIM_CURL_CALLS": str(tmp_path / "curl.jsonl"),
         }
 
     def outputs(self) -> dict[str, str]:
@@ -181,16 +212,22 @@ class _Job:
         )
         return dict(pairs)
 
-    def run(self) -> dict[str, str]:
+    def run(self, *, until: str = "Publish feedback") -> dict[str, str]:
+        self.routes_file.write_text(json.dumps(self.routes), encoding="utf-8")
         steps = _steps()
         self._step(steps["Acquire failed run"])
-        outputs = self.outputs()
-        for name in ("Build feedback event", "Publish feedback"):
+        for name in (
+            "Locate SDK finding bundle",
+            "Build feedback event",
+            "Publish feedback",
+        ):
             step = steps[name]
             assert step.get("if") == USABLE_IF, name
-            if outputs.get("usable") == "true":
+            if self.outputs().get("usable") == "true":
                 self._step(step)
-        return outputs
+            if name == until:
+                break
+        return self.outputs()
 
     def _step(self, step: dict[str, Any]) -> None:
         script = step["run"]

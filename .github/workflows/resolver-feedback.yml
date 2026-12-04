@@ -96,6 +96,126 @@ jobs:
           PY
           if [ ! -s evidence/index.json ]; then echo "no evidence index"; fi
 
+      - name: Locate SDK finding bundle
+        # The SDK evidence for a failed run is the finding bundle that the
+        # repository's own L9 Analysis run uploaded for the same head commit
+        # (l9.finding-bundle/v1 in l9-semgrep-pr-semgrep-<run_id>-<attempt>).
+        # Correlation keys on the failed run's head_sha; the bundle's own
+        # snapshot.revision is the commit Analysis checked out and is kept as
+        # it is. No match is recorded as an absence with a reason, never as a
+        # made-up document.
+        id: sdk
+        if: steps.acquire.outputs.usable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPOSITORY}/$1"
+          }
+          mkdir -p sdk
+          api "actions/runs/${RUN_ID}" > sdk/failed-run.json
+          HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/failed-run.json"))["head_sha"])')"
+          api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json
+          python - "${HEAD_SHA}" <<'PY'
+          import json, sys
+          head_sha = sys.argv[1]
+          workflow = ".github/workflows/l9-analysis.yml"
+          runs = [
+              run
+              for run in json.load(open("sdk/analysis-runs.json"))["workflow_runs"]
+              if run.get("path") == workflow and run.get("head_sha") == head_sha
+          ]
+          lookup = {"head_sha": head_sha, "status": "absent", "reason": "no_analysis_run"}
+          if runs:
+              run = max(runs, key=lambda item: item["id"])
+              attempt = run.get("run_attempt") or 1
+              lookup.update(
+                  analysis_run_id=run["id"],
+                  analysis_run_attempt=attempt,
+                  artifact_name=f"l9-semgrep-pr-semgrep-{run['id']}-{attempt}",
+              )
+              if run.get("status") != "completed":
+                  lookup["reason"] = "analysis_run_incomplete"
+              elif run.get("conclusion") != "success":
+                  lookup["reason"] = "analysis_run_not_successful"
+              else:
+                  lookup.update(status="pending", reason=None)
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          if [ "$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')" = "pending" ]; then
+            ANALYSIS_RUN_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["analysis_run_id"])')"
+            ARTIFACT_NAME="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_name"])')"
+            api "actions/runs/${ANALYSIS_RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" > sdk/artifacts.json
+            python - <<'PY'
+          import json
+          lookup = json.load(open("sdk/lookup.json"))
+          artifacts = [
+              item
+              for item in json.load(open("sdk/artifacts.json"))["artifacts"]
+              if item.get("name") == lookup["artifact_name"]
+          ]
+          live = [item for item in artifacts if not item.get("expired")]
+          if live:
+              lookup["artifact_id"] = live[0]["id"]
+          else:
+              lookup.update(
+                  status="absent",
+                  reason="artifact_expired" if artifacts else "artifact_missing",
+              )
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          fi
+          if [ "$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')" = "pending" ]; then
+            ARTIFACT_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_id"])')"
+            api "actions/artifacts/${ARTIFACT_ID}/zip" > sdk/artifact.zip
+            # Only the finding bundle is read out of the archive; nothing is
+            # extracted to disk by name, and an evidence bundle can never reach
+            # the finding-bundle adapter from here.
+            python - <<'PY'
+          import json, zipfile
+          member = "l9/pr-semgrep/finding-bundle.json"
+          lookup = json.load(open("sdk/lookup.json"))
+          with zipfile.ZipFile("sdk/artifact.zip") as archive:
+              names = set(archive.namelist())
+              if member in names:
+                  data = archive.read(member)
+                  bundle = json.loads(data)
+                  if bundle.get("schema") == "l9.finding-bundle/v1":
+                      open("sdk/finding-bundle.json", "wb").write(data)
+                      lookup.update(status="present", reason=None)
+                      lookup["analysis_revision"] = (bundle.get("snapshot") or {}).get("revision")
+                      lookup["finding_count"] = len(bundle.get("findings") or [])
+                  else:
+                      lookup.update(status="absent", reason="artifact_not_a_finding_bundle")
+              else:
+                  lookup.update(status="absent", reason="artifact_missing_finding_bundle")
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          fi
+          STATUS="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])')"
+          if [ "${STATUS}" = "present" ]; then
+            l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
+              --repository "${REPOSITORY}" \
+              --output sdk-knowledge.json
+          fi
+          python - <<'PY'
+          import json, os
+          lookup = json.load(open("sdk/lookup.json"))
+          print(json.dumps(lookup, sort_keys=True))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"sdk-evidence={lookup['status']}\n")
+              fh.write(f"sdk-absence-reason={lookup.get('reason') or ''}\n")
+              fh.write(f"analysis-run-id={lookup.get('analysis_run_id') or ''}\n")
+              fh.write(f"analysis-revision={lookup.get('analysis_revision') or ''}\n")
+              fh.write(f"head-sha={lookup['head_sha']}\n")
+          PY
+
       - name: Build feedback event
         if: steps.acquire.outputs.usable == 'true'
         env:
