@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 20
     env:
       # Pin to the resolver commit that carries this workflow. Bump both together.
-      RESOLVER_REF: "4e0ecf05f976ae006ed39272031d550051298ee6"
+      RESOLVER_REF: "0e392ae57a4dd2eb5dbe4cb114f6a4ae90f74e44"
     steps:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
@@ -334,38 +334,21 @@ jobs:
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
         run: |
           set -euo pipefail
-          # Only flags the resolver at RESOLVER_REF accepts are used here. That
-          # pin predates --no-sdk-evidence and --sdk-knowledge-for-head, so a
-          # located bundle is passed only when it was analysed at the head
-          # itself; a merge-commit bundle and a missing bundle keep the pinned
-          # document below. A follow-up advances RESOLVER_REF and switches
-          # those two cases to the binding and the named absence.
-          if [ "${SDK_EVIDENCE}" = "present" ] && [ "${SDK_BINDING}" = "direct" ]; then
+          # The knowledge comes from the lookup step, bound to the head when it
+          # was analysed at a pull-request merge commit, or its absence is named.
+          if [ "${SDK_EVIDENCE}" = "present" ]; then
             KNOWLEDGE=(--SDK-knowledge sdk-knowledge.json)
+            if [ "${SDK_BINDING}" = "merge_commit" ]; then
+              KNOWLEDGE+=(
+                --sdk-knowledge-for-head "${HEAD_SHA}"
+                --sdk-knowledge-commit sdk/knowledge-commit.json
+              )
+            elif [ "${SDK_BINDING}" != "direct" ]; then
+              echo "::error::unexpected SDK binding '${SDK_BINDING}'"
+              exit 1
+            fi
           else
-            echo "SDK knowledge not usable at the pinned resolver: evidence=${SDK_EVIDENCE} binding=${SDK_BINDING} reason=${SDK_ABSENCE_REASON}"
-            python - "${HEAD_SHA}" "${REPOSITORY}" <<'PY'
-          import json, sys
-          sha, repository = sys.argv[1], sys.argv[2]
-          document = {
-              "schema_version": "l9.sdk-knowledge-document/v1",
-              "repository": repository,
-              "revision": sha,
-              "snapshot": {
-                  "snapshot_id": "snapshot_" + sha[:16],
-                  "repository": repository,
-                  "revision": sha,
-              },
-              "entities": [],
-              "tests": [],
-              "contracts": [],
-              "findings": [],
-          }
-          with open("sdk-knowledge-pinned.json", "w", encoding="utf-8") as fh:
-              json.dump(document, fh, indent=2)
-              fh.write("\n")
-          PY
-            KNOWLEDGE=(--SDK-knowledge sdk-knowledge-pinned.json)
+            KNOWLEDGE=(--no-sdk-evidence "${SDK_ABSENCE_REASON}")
           fi
           # Byte order, the same order the acquire step counted in.
           export LC_ALL=C
