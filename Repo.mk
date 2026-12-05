@@ -3,7 +3,7 @@
 # CI parity:
 #   setup     -> the "Set up Python" and install steps of l9-lint-test.yml
 #   validate  -> byte-compile and import the package
-#   check     -> ruff check, ruff format --check, mypy (advisory, as in CI)
+#   check     -> ruff check, ruff format --check, strict mypy (a failure fails)
 #   test-fast -> the bounded pull-request selection
 #   test      -> the full pytest suite
 #
@@ -26,10 +26,10 @@ repo-validate: ## Byte-compile and import the package
 	@python -m compileall -q src
 	@python -c "import l9_debt_resolver"
 
-repo-check: ## Ruff lint, format check, advisory strict mypy
+repo-check: ## Ruff lint, format check, strict mypy
 	@ruff check .
 	@ruff format --check .
-	-@mypy src --show-error-codes --pretty --install-types --non-interactive
+	@mypy src --show-error-codes --pretty --install-types --non-interactive
 
 repo-test-fast: ## Bounded pull-request selection
 	pytest tests/contracts tests/classification tests/feedback tests/resilience -q
