@@ -294,3 +294,18 @@ class TestAuditFWD7Execution:
             evidence = json.dumps(item.as_dict(), sort_keys=True)
             assert workflow_path in evidence, "workflow path is not bound"
             assert HEAD_1 in evidence, "execution revision is not bound in evidence"
+
+    @pytest.mark.asyncio
+    async def test_audit_attempt_one_bundles_exist_and_bind_attempt_one_head(
+        self,
+    ) -> None:
+        # The lane's A3 test and schema test loop over `projection.bundles`;
+        # with this transport that tuple is empty, so their revision and
+        # schema assertions never execute. A3 needs projected evidence.
+        outcome = await _service(_two_attempts()).acquire_with_bundles(
+            repository=REPOSITORY, run_id=RUN, run_attempt=1
+        )
+        assert len(outcome.projection.bundles) == 2, outcome.projection.limitations
+        for bundle in outcome.projection.bundles:
+            assert bundle["revision"] == HEAD_1
+            assert bundle["evidence"]["artifact_provenance"]["run_attempt"] == 1
