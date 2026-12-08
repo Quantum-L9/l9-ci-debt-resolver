@@ -95,7 +95,12 @@ class RoutedTransport:
     ) -> HTTPResponse:
         del accept
         self.bytes_calls.append(path)
-        body = f"job log for {path}\nAssertionError\n".encode()
+        # Auditor fixture fix (#92): a GitHub terminal marker, so the fake log is
+        # assessed complete and acquisition projects evidence bundles.
+        body = (
+            f"job log for {path}\nAssertionError\n"
+            "##[error]Process completed with exit code 1.\n"
+        ).encode()
         return HTTPResponse(
             status=200,
             headers={"content-length": str(len(body))},
