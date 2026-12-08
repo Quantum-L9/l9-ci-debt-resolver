@@ -1,0 +1,9 @@
+2026-12-04T08:51:52.0088193Z Executing SDK command: [REDACTED:UNIX_PATH] semgrep run --language python --output [REDACTED:UNIX_PATH] --root [REDACTED:UNIX_PATH] --snapshot-id 7e7911e76e139d6c35d4d5e15c6190502327a753 --raw-output [REDACTED:UNIX_PATH] --identity-map [REDACTED:UNIX_PATH] --policy [REDACTED:UNIX_PATH] --waivers [REDACTED:UNIX_PATH] --repository Quantum-L9/Cognitive.Engine.Graphs --revision 7e7911e76e139d6c35d4d5e15c6190502327a753
+2026-12-04T08:51:52.4728318Z Executing SDK command: [REDACTED:UNIX_PATH] bundle validate [REDACTED:UNIX_PATH]
+2026-12-04T08:51:52.4729260Z Executing SDK command: [REDACTED:UNIX_PATH] compatibility check --bundle [REDACTED:UNIX_PATH]
+2026-12-04T08:51:58.2439751Z Executing SDK command: [REDACTED:UNIX_PATH] bundle project-agent-payload --input [REDACTED:UNIX_PATH] --output [REDACTED:UNIX_PATH]
+2026-12-04T08:51:58.4709845Z Executing SDK command: [REDACTED:UNIX_PATH] bundle project-sarif --input [REDACTED:UNIX_PATH] --output [REDACTED:UNIX_PATH]
+2026-12-04T08:53:43.5426384Z [36;1m  --repository "${REPOSITORY}" \[0m
+2026-12-04T08:54:51.8403221Z [36;1m  --repository "${REPOSITORY}" \[0m
+2026-12-04T08:54:57.1215990Z ##[error]ratchet failed: a tool's open count rose, or the dependency audit is incomplete, and the central finding-waiver ledger does not cover it (issue #642)
+2026-12-04T08:54:57.1373537Z ##[error]Process completed with exit code 1.

@@ -28,6 +28,7 @@ class Provider:
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> FailedRun:
         return FailedRun(
             provider="github_actions",
@@ -40,6 +41,7 @@ class Provider:
             workflow_id="10",
             created_at=None,
             updated_at=None,
+            run_attempt=run_attempt or 1,
         )
 
     async def retrieve_failed_jobs(
@@ -47,6 +49,7 @@ class Provider:
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> tuple[FailedJob, ...]:
         del repository
         return (
