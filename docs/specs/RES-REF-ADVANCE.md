@@ -1,7 +1,7 @@
 # RES-REF-ADVANCE — the feedback workflow runs the resolver that binds subject and attempt, per bundle
 
 Campaign: CI-CONSTELLATION-OPERATIONAL-CONVERGENCE (reporting campaign CI-CONSTELLATION-OPERATIONAL-CONVERGENCE-RESOLVER). CTO: session_013kCcgMvqKMVk33q725REEE.
-Repository: Quantum-L9/l9-ci-debt-resolver, base main `f3e8062f`.
+Repository: Quantum-L9/l9-ci-debt-resolver, base main `f3e8062f`, merged with main `e6956bfc`.
 Brief sha256: `42f331db77abb074aadc01ad5a0cb88bf07abacde83e6b6d50825bcd73b22ddd`.
 
 ## Status: BLOCKED on a resolver defect found by this lane
@@ -35,7 +35,7 @@ The fix is in resolver source, outside this lane's write paths. It must also mer
 
 | Acceptance | Evidence |
 |---|---|
-| `RESOLVER_REF` names a main commit that contains #92; the spec cites the SHA and REST evidence that it is on main | `f3e8062f8555413a045ec3eee57cc6f2656a8a7e` is #94's merge. Its parent `04a2702a0df8c0e4febb2d6bd036d499211843be` is #92's merge (`GET repos/Quantum-L9/l9-ci-debt-resolver/commits/f3e8062f` lists that parent). `GET …/compare/f3e8062f...main` returned `identical`. It carries #92's resolver and this workflow's #94 version, per "Bump both together" (`resolver-feedback.yml:49`). **To be re-pinned to the merge of the defect fix** |
+| `RESOLVER_REF` names a main commit that contains #92; the spec cites the SHA and REST evidence that it is on main | `e6956bfca50735322d018e99174134a6852a7322` (#91's merge). It is main's tip, and this branch has merged it (CTO directive: base on `e6956bfc`). It contains #92's merge `04a2702a0df8c0e4febb2d6bd036d499211843be` (`git merge-base --is-ancestor` true). `GET repos/Quantum-L9/l9-ci-debt-resolver/compare/e6956bfc...main` returned `identical`. Chosen over `04a2702a`: per "Bump both together" (`resolver-feedback.yml:49`) the pin names the commit this workflow version is based on, and it also carries #91 (D-C) and #93. The live dry run below ran at `f3e8062f` (the earlier pin; `src/` differs only by #91 and #93). **To be re-pinned to the merge of the defect fix** |
 | Run 47301120016 attempt 1 has 4 bundles; a dry run against recorded REST responses and artifacts shows 4 separate knowledge documents, each bound to its own subject repository and revision, no SnapshotMismatchError, and the execution identity unchanged | Committed: `TestPerBundleKnowledge::test_four_bundles_four_knowledge_documents_each_bound_to_its_subject`, using the 4 real bundles and the real resolver CLI. Live, see the next section |
 | For a single-bundle PR-analysis run, behaviour is unchanged | `tests/feedback/test_feedback_sdk_lookup.py` and `test_feedback_workflow_bundles.py` pass unchanged |
 | A bundle whose subject cannot be bound never falls back to the host head | `test_a_bundle_without_an_explicit_subject_never_falls_back_to_the_host`, `test_a_subject_record_for_another_revision_is_not_bound` |
@@ -90,5 +90,5 @@ Observed but outside this lane:
 
 ## Results
 
-- `tests/feedback`: 90 passed, plus the 1 failing test above.
+- `tests/feedback` after merging main `e6956bfc`: 103 passed, plus the 1 failing test above.
 - Against main's workflow, the per-bundle and witness tests fail (4 of 13).

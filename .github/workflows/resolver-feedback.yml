@@ -47,10 +47,10 @@ jobs:
     timeout-minutes: 20
     env:
       # Pin to the resolver commit that carries this workflow. Bump both together.
-      # f3e8062f is main's merge of #94 (RES-SINK-LOOKUP); its parent 04a2702a
-      # merged #92 (RES-SUBJECT-ATTEMPT): explicit subject binding and the
-      # pinned run attempt that the per-bundle knowledge pass below relies on.
-      RESOLVER_REF: "f3e8062f8555413a045ec3eee57cc6f2656a8a7e"
+      # e6956bfc is main's tip this workflow is based on (#91). It contains
+      # #92's merge 04a2702a (RES-SUBJECT-ATTEMPT): explicit subject binding and
+      # the pinned run attempt that the per-bundle knowledge pass relies on.
+      RESOLVER_REF: "e6956bfca50735322d018e99174134a6852a7322"
     steps:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
