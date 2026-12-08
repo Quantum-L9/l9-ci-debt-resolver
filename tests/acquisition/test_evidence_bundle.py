@@ -116,7 +116,9 @@ class MultiJobProvider:
         # sorted-evidence order differ.
         self.jobs = (_job("9", "late"), _job("10", "early"))
 
-    async def identify_failed_run(self, *, repository: str, run_id: str) -> FailedRun:
+    async def identify_failed_run(
+        self, *, repository: str, run_id: str, run_attempt: int | None = None
+    ) -> FailedRun:
         return FailedRun(
             provider="github_actions",
             repository=repository,
@@ -128,10 +130,11 @@ class MultiJobProvider:
             workflow_id="10",
             created_at=None,
             updated_at=None,
+            run_attempt=run_attempt or 1,
         )
 
     async def retrieve_failed_jobs(
-        self, *, repository: str, run_id: str
+        self, *, repository: str, run_id: str, run_attempt: int | None = None
     ) -> tuple[FailedJob, ...]:
         del repository, run_id
         return self.jobs
