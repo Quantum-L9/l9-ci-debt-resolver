@@ -66,6 +66,9 @@ def emit(value: Any) -> None:
 # Why a failed run has no SDK evidence, as the feedback workflow observed it.
 # Closed on purpose: the reason reaches Intelligence as the event limitation
 # "no SDK evidence: <reason>", and an open string would let any text through.
+# `subject_unbound` (a bundle was located, but this resolver could not bind the
+# subject it evaluated) is accepted here but refused on the wire by default:
+# see `feedback.emission.FeedbackEmissionPolicy.subject_unbound_absence_reason`.
 NO_SDK_EVIDENCE_REASONS = (
     "no_analysis_run",
     "analysis_run_incomplete",
@@ -79,6 +82,7 @@ NO_SDK_EVIDENCE_REASONS = (
     "lookup_unavailable",
     "artifact_download_failed",
     "knowledge_build_failed",
+    "subject_unbound",
 )
 
 
