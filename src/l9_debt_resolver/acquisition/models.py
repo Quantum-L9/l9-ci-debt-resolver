@@ -18,6 +18,11 @@ class FailedRun:
     workflow_id: str | None
     created_at: str | None
     updated_at: str | None
+    #: The attempt this record describes. GitHub numbers attempts from 1; a
+    #: re-run keeps the run id and gets a new attempt with its own jobs, logs
+    #: and possibly its own head commit. `None` only where a provider document
+    #: did not carry one.
+    run_attempt: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -31,6 +36,7 @@ class FailedRun:
             "workflow_id": self.workflow_id,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "run_attempt": self.run_attempt,
         }
 
 
@@ -54,6 +60,9 @@ class FailedJob:
     runner_name: str | None
     labels: tuple[str, ...]
     failed_steps: tuple[FailedStep, ...]
+    #: The attempt the job belongs to. Not part of `l9.failed-job/v1`, whose
+    #: schema is closed: the attempt travels in the evidence provenance.
+    run_attempt: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {

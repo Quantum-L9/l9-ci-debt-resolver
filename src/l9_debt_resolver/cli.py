@@ -20,7 +20,7 @@ from .classification.models import (
 from .contracts.canonical import namespaced_identity
 from .contracts.schema import SchemaValidator, schema_root
 from .correlation.loader import load_evidence_bundle
-from .correlation.models import StackFrame
+from .correlation.models import EvidenceBundle, StackFrame
 from .feedback.builder import build_feedback_event
 from .feedback.delivery import FeedbackDeliveryService
 from .feedback.file_transport import JSONFileFeedbackTransport
@@ -254,6 +254,33 @@ class MergeCommitBoundSDKKnowledge:
         )
 
 
+def _feedback_attempt_number(bundle: EvidenceBundle, requested: int | None) -> int:
+    """The run attempt the event records.
+
+    Evidence acquired with a pinned attempt carries it in its provenance, and
+    that attempt is the one the event describes. A caller value is an override
+    that must agree with it; a disagreement means the caller is describing a
+    different attempt from the one whose log was classified, and is refused.
+    Evidence that predates attempt pinning records none, and only then is the
+    caller's value, or 1, used.
+    """
+    if requested is not None and requested < 1:
+        raise SystemExit("--attempt-number must be positive")
+    provenance = getattr(bundle.evidence, "artifact_provenance", None)
+    recorded = provenance.get("run_attempt") if isinstance(provenance, dict) else None
+    if recorded is None:
+        return requested if requested is not None else 1
+    if isinstance(recorded, bool) or not isinstance(recorded, int) or recorded < 1:
+        raise SystemExit("the evidence bundle records an invalid run attempt")
+    if requested is not None and requested != recorded:
+        raise SystemExit(
+            f"--attempt-number {requested} disagrees with the evidence, which "
+            f"was acquired from attempt {recorded}"
+        )
+    attempt: int = recorded
+    return attempt
+
+
 def _feedback_sdk_knowledge(arguments: argparse.Namespace) -> SDKKnowledgeProvider:
     if arguments.no_sdk_evidence is not None:
         if arguments.sdk_knowledge_for_head or arguments.sdk_knowledge_commit:
@@ -363,6 +390,16 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
     )
     acquire.add_argument(
+        "--run-attempt",
+        type=int,
+        default=None,
+        help=(
+            "Attempt of the run to acquire. Default: the attempt the run "
+            "reports when acquisition starts. Every job, log and bundle comes "
+            "from this one attempt; a later re-run never replaces it."
+        ),
+    )
+    acquire.add_argument(
         "--repository-root",
         default=None,
         help=("Optional checkout root to redact from logs"),
@@ -449,7 +486,13 @@ def build_parser() -> argparse.ArgumentParser:
     feedback_build.add_argument(
         "--attempt-number",
         type=int,
-        default=1,
+        default=None,
+        help=(
+            "Run attempt recorded in the event. Default: the attempt the "
+            "evidence bundle records. When given it must equal that attempt, "
+            "or the event is refused. Only evidence that records no attempt "
+            "falls back to this value, or to 1 without it."
+        ),
     )
     feedback_build.add_argument(
         "--pseudonym-key-environment",
@@ -521,6 +564,7 @@ async def acquire_github_run(
     repository_root: str | None,
     api_url: str,
     emit_bundles: Path | None = None,
+    run_attempt: int | None = None,
 ) -> dict[str, Any]:
     provider = GitHubActionsProvider.from_environment(
         repository_root=repository_root,
@@ -530,6 +574,7 @@ async def acquire_github_run(
     outcome = await service.acquire_with_bundles(
         repository=repository,
         run_id=run_id,
+        run_attempt=run_attempt,
     )
     if emit_bundles is not None:
         _write_evidence_bundles(outcome.projection, emit_bundles)
@@ -712,6 +757,7 @@ def main() -> int:
                 "makes it reversible by hashing a candidate list"
             )
         bundle = load_evidence_bundle(arguments.evidence_bundle)
+        attempt_number = _feedback_attempt_number(bundle, arguments.attempt_number)
         SDK = _feedback_sdk_knowledge(arguments)
         # Correlation runs in-process rather than reading a previously written
         # correlate-classify document: there is no loader for
@@ -730,7 +776,7 @@ def main() -> int:
             pseudonym_key=key.encode("utf-8"),
             provider=arguments.provider,
             resolver_version=version("l9-ci-debt-resolver"),
-            attempt_number=arguments.attempt_number,
+            attempt_number=attempt_number,
             classification_trace=result.classification,
             correlation=result.correlation,
             resolution_outcome=outcome,
@@ -780,6 +826,7 @@ def main() -> int:
                 repository_root=(arguments.repository_root),
                 api_url=arguments.api_url,
                 emit_bundles=arguments.emit_bundles,
+                run_attempt=arguments.run_attempt,
             )
         )
         emit(report)

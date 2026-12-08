@@ -43,6 +43,7 @@ def parse_run(
     ):
         raise RemoteResponseError("GitHub run conclusion is invalid")
     workflow_id = document.get("workflow_id")
+    run_attempt = parse_run_attempt(document.get("run_attempt"))
     return FailedRun(
         provider="github_actions",
         repository=repository,
@@ -54,14 +55,37 @@ def parse_run(
         workflow_id=(str(workflow_id) if workflow_id is not None else None),
         created_at=_optional_string(document.get("created_at")),
         updated_at=_optional_string(document.get("updated_at")),
+        run_attempt=run_attempt,
     )
+
+
+def parse_run_attempt(value: object) -> int | None:
+    """A GitHub `run_attempt`, or `None` when the document carries none.
+
+    A present value that is not a positive integer is a malformed response,
+    never a guess: an attempt read wrongly would bind evidence to another
+    attempt's jobs and logs.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise RemoteResponseError("GitHub run attempt is invalid")
+    return value
 
 
 def parse_failed_jobs(
     document: dict[str, Any],
     *,
     run_id: str,
+    run_attempt: int | None = None,
 ) -> tuple[FailedJob, ...]:
+    """Failed jobs of one jobs page.
+
+    With `run_attempt`, every job on the page -- failed or not -- must belong
+    to that attempt. A job from another attempt is refused rather than
+    filtered, because it means the page is not the attempt-scoped listing it
+    was requested as, and nothing else on it can be trusted either.
+    """
     jobs = document.get("jobs")
     if not isinstance(jobs, list):
         raise RemoteResponseError("GitHub jobs response lacks jobs")
@@ -69,6 +93,16 @@ def parse_failed_jobs(
     for item in jobs:
         if not isinstance(item, dict):
             raise RemoteResponseError("GitHub returned an invalid job")
+        job_attempt = parse_run_attempt(item.get("run_attempt"))
+        if (
+            run_attempt is not None
+            and job_attempt is not None
+            and job_attempt != run_attempt
+        ):
+            raise RemoteResponseError(
+                f"GitHub returned a job of attempt {job_attempt} "
+                f"for requested attempt {run_attempt}"
+            )
         conclusion = item.get("conclusion")
         if conclusion not in _FAILED_CONCLUSIONS:
             continue
@@ -120,6 +154,7 @@ def parse_failed_jobs(
                         ),
                     )
                 ),
+                run_attempt=(job_attempt if job_attempt is not None else run_attempt),
             )
         )
     return tuple(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -9,6 +9,7 @@ from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 
+from .errors import RemoteResponseError
 from .evidence_bundle import BundleProjection, project_bundles
 from .models import (
     AcquiredLog,
@@ -49,16 +50,18 @@ class AcquisitionProvider(Protocol):
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> FailedRun:
-        """Retrieve provider run metadata."""
+        """Retrieve provider run metadata, as of `run_attempt` when given."""
 
     async def retrieve_failed_jobs(
         self,
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> tuple[FailedJob, ...]:
-        """Retrieve all failed jobs."""
+        """Retrieve all failed jobs of `run_attempt`."""
 
     async def retrieve_failed_log(
         self,
@@ -85,6 +88,7 @@ class FailedLogAcquisitionService:
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> AcquisitionReport:
         """The published acquisition report.
 
@@ -94,6 +98,7 @@ class FailedLogAcquisitionService:
         outcome = await self.acquire_with_bundles(
             repository=repository,
             run_id=run_id,
+            run_attempt=run_attempt,
         )
         return outcome.report
 
@@ -102,15 +107,52 @@ class FailedLogAcquisitionService:
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> AcquisitionOutcome:
+        """Acquire one attempt of a failed run.
+
+        The attempt is pinned before any job is read: the requested one, or
+        else the attempt the run document reports. Every job, log and bundle
+        then comes from that attempt, so a re-run that starts during
+        acquisition cannot swap its jobs in. A run whose attempt cannot be
+        determined is refused rather than read as "whatever is latest".
+        """
         started_at = self._clock()
         run = await self._provider.identify_failed_run(
             repository=repository,
             run_id=run_id,
+            run_attempt=run_attempt,
         )
+        attempt = run_attempt if run_attempt is not None else run.run_attempt
+        if attempt is None:
+            raise RemoteResponseError(
+                "the run's attempt could not be determined; acquisition is "
+                "pinned to one attempt and will not read the latest by default"
+            )
+        if run.run_attempt is not None and run.run_attempt != attempt:
+            raise RemoteResponseError(
+                f"run metadata describes attempt {run.run_attempt}, not the "
+                f"requested attempt {attempt}"
+            )
         jobs = await self._provider.retrieve_failed_jobs(
             repository=repository,
             run_id=run_id,
+            run_attempt=attempt,
+        )
+        foreign = sorted(
+            {
+                job.run_attempt
+                for job in jobs
+                if job.run_attempt is not None and job.run_attempt != attempt
+            }
+        )
+        if foreign:
+            raise RemoteResponseError(
+                f"jobs of attempt(s) {foreign} were returned for attempt {attempt}"
+            )
+        jobs = tuple(
+            job if job.run_attempt == attempt else replace(job, run_attempt=attempt)
+            for job in jobs
         )
         if not jobs:
             terminal_state = (
@@ -124,6 +166,7 @@ class FailedLogAcquisitionService:
                         {
                             "repository": repository,
                             "run_id": run_id,
+                            "run_attempt": attempt,
                             "started_at": started_at,
                         },
                     ),
@@ -200,6 +243,7 @@ class FailedLogAcquisitionService:
                     {
                         "repository": repository,
                         "run_id": run_id,
+                        "run_attempt": attempt,
                         "evidence_ids": [item.evidence_id for item in evidence],
                     },
                 ),

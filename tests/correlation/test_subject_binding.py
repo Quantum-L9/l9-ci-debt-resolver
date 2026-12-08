@@ -1,0 +1,266 @@
+"""RES-SUBJECT-ATTEMPT (D-A): correlation binds SDK knowledge to the scanned subject.
+
+The witness is real. Core's "Nightly findings sink" run 47301120016, job
+144932703045, attempt 1, ran in `Quantum-L9/l9-ci-core` at `e59d14cb` and
+scanned `Quantum-L9/Cognitive.Engine.Graphs` at `7e7911e7`. The fixtures are
+that run's own evidence:
+
+* `fixtures/core-nightly-ceg-job.log` is the redacted job log, as acquisition
+  produced it, reduced to its SDK-invocation lines, the workflow script lines
+  that mention `--repository`, and its two closing error lines. The lines are
+  otherwise unmodified.
+* `fixtures/core-nightly-ceg-finding-bundle.json` is the run's
+  `l9.finding-bundle/v1` (artifact 15824114727), trimmed to its first finding
+  and the evidence and classification that finding references, with `summary`
+  recounted. It validates against l9-ci-sdk
+  `l9_ci/schemas/v1/finding-bundle.schema.json` at
+  `7de738e9d33193f2ca72bbd6f8de4d1b92f5011c`.
+
+At `77552d38` correlation opened the knowledge at the host commit and the real
+pair raised `SnapshotMismatchError`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from l9_debt_resolver.acquisition.models import FailedJob, FailedStep
+from l9_debt_resolver.acquisition.subject import (
+    SUBJECT_AMBIGUOUS,
+    SUBJECT_EVIDENCE_MISSING,
+    SUBJECT_KNOWLEDGE_MISMATCH,
+    SUBJECT_PROVENANCE_CONFLICT,
+    SubjectBindingError,
+    correlation_target,
+    declared_subjects,
+)
+from l9_debt_resolver.contracts.models import CIRunEvidence
+from l9_debt_resolver.correlation.models import EvidenceBundle
+from l9_debt_resolver.correlation.service import RepositoryCorrelationService
+from l9_debt_resolver.sdk.document_adapter import DocumentSDKKnowledgeProvider
+from l9_debt_resolver.sdk.errors import SnapshotMismatchError
+from l9_debt_resolver.sdk.finding_bundle_adapter import (
+    FindingBundleKnowledgeAdapter,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+JOB_LOG = (FIXTURES / "core-nightly-ceg-job.log").read_text(encoding="utf-8")
+FINDING_BUNDLE = FIXTURES / "core-nightly-ceg-finding-bundle.json"
+
+HOST = "Quantum-L9/l9-ci-core"
+HOST_SHA = "e59d14cb153bb84a08267ff907baf1a95772092d"
+SUBJECT = "Quantum-L9/Cognitive.Engine.Graphs"
+SUBJECT_SHA = "7e7911e76e139d6c35d4d5e15c6190502327a753"
+RUN_ID = "47301120016"
+JOB_ID = "144932703045"
+
+
+def _bundle(log: str, provenance: dict[str, Any] | None = None) -> EvidenceBundle:
+    evidence = CIRunEvidence(
+        evidence_id="evidence_" + "9" * 64,
+        provider="github_actions",
+        run_id=RUN_ID,
+        job_id=JOB_ID,
+        job_name="Nightly Quantum-L9/Cognitive.Engine.Graphs",
+        failed_command="Update the nightly findings issue and apply the ratchet",
+        conclusion="failure",
+        log_sha256=hashlib.sha256(log.encode("utf-8")).hexdigest(),
+        log_size_bytes=len(log.encode("utf-8")),
+        log_completeness="complete",
+        authority_class="RUNTIME_LOG",
+        artifact_provenance=provenance
+        or {
+            "source": "github_actions_job_log",
+            "retrieval_id": "retrieval_" + "b" * 64,
+            "retrieved_at": "2026-12-08T14:04:00Z",
+        },
+        observed_at="2026-12-08T14:04:00Z",
+        limitations=(),
+    )
+    job = FailedJob(
+        provider="github_actions",
+        run_id=RUN_ID,
+        job_id=JOB_ID,
+        name="Nightly Quantum-L9/Cognitive.Engine.Graphs",
+        status="completed",
+        conclusion="failure",
+        started_at=None,
+        completed_at=None,
+        runner_name=None,
+        labels=(),
+        failed_steps=(
+            FailedStep(
+                number=53,
+                name="Update the nightly findings issue and apply the ratchet",
+                conclusion="failure",
+            ),
+        ),
+    )
+    return EvidenceBundle(
+        repository=HOST,
+        revision=HOST_SHA,
+        evidence=evidence,
+        redacted_log=log,
+        failed_job=job,
+    )
+
+
+def _knowledge(repository: str = SUBJECT) -> DocumentSDKKnowledgeProvider:
+    document = FindingBundleKnowledgeAdapter().build_from_path(
+        FINDING_BUNDLE, repository=repository
+    )
+    return DocumentSDKKnowledgeProvider(document)
+
+
+def _correlate(bundle: EvidenceBundle, knowledge: DocumentSDKKnowledgeProvider) -> Any:
+    return asyncio.run(RepositoryCorrelationService(knowledge).correlate(bundle))
+
+
+def _log_without_declaration() -> str:
+    return "\n".join(
+        line for line in JOB_LOG.splitlines() if "--repository " not in line
+    )
+
+
+class TestRealRunShape:
+    def test_the_fixture_declares_exactly_the_scanned_subject(self) -> None:
+        (subject,) = declared_subjects(JOB_LOG)
+        assert (subject.repository, subject.revision) == (SUBJECT, SUBJECT_SHA)
+        assert subject.snapshot_id == SUBJECT_SHA
+
+    def test_the_finding_bundle_snapshot_is_the_subject(self) -> None:
+        # SDK fields, l9-ci-sdk@7de738e9: snapshot.revision, snapshot.snapshot_id.
+        bundle = json.loads(FINDING_BUNDLE.read_text(encoding="utf-8"))
+        assert bundle["schema"] == "l9.finding-bundle/v1"
+        assert bundle["snapshot"]["revision"] == SUBJECT_SHA
+        assert bundle["snapshot"]["snapshot_id"] == SUBJECT_SHA
+
+    def test_a_central_run_correlates_with_the_bundle_it_produced(self) -> None:
+        """Known-bad at 77552d38 (SnapshotMismatchError); known-good after."""
+        correlation = _correlate(_bundle(JOB_LOG), _knowledge())
+
+        assert correlation.repository_snapshot_id == SUBJECT_SHA
+        bindings = [
+            item
+            for item in correlation.limitations
+            if item.startswith("sdk evidence bound to the scanned subject")
+        ]
+        assert len(bindings) == 1
+        # Identifiers travel as hashes, never raw.
+        for raw in (HOST, HOST_SHA, SUBJECT, SUBJECT_SHA):
+            assert raw not in bindings[0]
+        assert hashlib.sha256(SUBJECT_SHA.encode()).hexdigest() in bindings[0]
+        assert hashlib.sha256(HOST_SHA.encode()).hexdigest() in bindings[0]
+
+    def test_the_host_commit_is_never_what_the_knowledge_is_opened_at(self) -> None:
+        target = correlation_target(
+            host_repository=HOST, host_revision=HOST_SHA, redacted_log=JOB_LOG
+        )
+        assert (target.repository, target.revision) == (SUBJECT, SUBJECT_SHA)
+        assert (target.host_repository, target.host_revision) == (HOST, HOST_SHA)
+
+
+class TestRefusals:
+    def test_no_subject_evidence_is_refused_with_a_named_reason(self) -> None:
+        """Host differs from the knowledge and the log declares nothing."""
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(_log_without_declaration()), _knowledge())
+        assert raised.value.reason == SUBJECT_EVIDENCE_MISSING
+        # Still a snapshot mismatch for every caller that refuses one.
+        assert isinstance(raised.value, SnapshotMismatchError)
+
+    def test_without_evidence_the_target_stays_the_host(self) -> None:
+        target = correlation_target(
+            host_repository=HOST,
+            host_revision=HOST_SHA,
+            redacted_log=_log_without_declaration(),
+        )
+        assert target.subject is None
+        assert target.limitation() is None
+
+    def test_a_caller_named_repository_alone_cannot_bind(self) -> None:
+        # The knowledge's repository comes from `build-sdk-knowledge
+        # --repository`. Naming the subject there, without the log declaring
+        # it, is the caller flag alone and is refused.
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(_log_without_declaration()), _knowledge(SUBJECT))
+        assert raised.value.reason == SUBJECT_EVIDENCE_MISSING
+
+    def test_knowledge_for_another_repository_than_declared_is_refused(
+        self,
+    ) -> None:
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(JOB_LOG), _knowledge("Quantum-L9/another"))
+        assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
+
+    def test_knowledge_at_another_revision_than_declared_is_refused(self) -> None:
+        log = JOB_LOG.replace(SUBJECT_SHA, "f" * 40)
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(log), _knowledge())
+        assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
+
+    def test_a_declared_snapshot_other_than_the_knowledge_is_refused(self) -> None:
+        log = JOB_LOG.replace(
+            f"--snapshot-id {SUBJECT_SHA}", "--snapshot-id snapshot_other"
+        )
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(log), _knowledge())
+        assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
+
+    def test_two_declared_subjects_are_ambiguous(self) -> None:
+        second = (
+            "2026-12-04T08:51:53.0000000Z Executing SDK command: [REDACTED:UNIX_PATH] "
+            "semgrep run --repository Quantum-L9/another --revision " + "c" * 40
+        )
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(JOB_LOG + second + "\n"), _knowledge())
+        assert raised.value.reason == SUBJECT_AMBIGUOUS
+
+    def test_provenance_disagreeing_with_the_log_is_refused(self) -> None:
+        provenance = {
+            "source": "github_actions_job_log",
+            "retrieval_id": "retrieval_" + "b" * 64,
+            "retrieved_at": "2026-12-08T14:04:00Z",
+            "subject": {
+                "source": "sdk_invocation_log",
+                "repository": "Quantum-L9/another",
+                "revision": SUBJECT_SHA,
+                "snapshot_id": SUBJECT_SHA,
+            },
+        }
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(JOB_LOG, provenance), _knowledge())
+        assert raised.value.reason == SUBJECT_PROVENANCE_CONFLICT
+
+
+class TestDeclarationParsing:
+    def test_workflow_script_mentions_are_not_declarations(self) -> None:
+        log = '\x1b[36;1m  --repository "${REPOSITORY}" --revision "${REVISION}" \\\n'
+        assert declared_subjects(log) == ()
+
+    def test_an_invocation_without_a_full_revision_is_not_a_declaration(
+        self,
+    ) -> None:
+        log = "Executing SDK command: x semgrep run --repository A/b --revision abc\n"
+        assert declared_subjects(log) == ()
+
+    def test_a_declaration_in_the_host_repository_keeps_the_host_binding(
+        self,
+    ) -> None:
+        # A same-repository analysis (for example at a pull-request merge
+        # commit) is bound by the merge-commit rule, not here.
+        log = (
+            "Executing SDK command: x semgrep run --repository "
+            f"{HOST} --revision {'d' * 40}\n"
+        )
+        target = correlation_target(
+            host_repository=HOST, host_revision=HOST_SHA, redacted_log=log
+        )
+        assert (target.repository, target.revision) == (HOST, HOST_SHA)
+        assert target.subject is None
