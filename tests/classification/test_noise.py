@@ -120,16 +120,24 @@ def test_compiler_error_still_matches_real_compiler_output(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "install-semgrep: semgrep 1.186.0 installed "
-        "(sha256:9859707cb487949d594086ff37fa9e60a5c3c9cd7dc31cf57a9de1f11a357f8f)",
-        "SHA256 digest of uploaded artifact zip is "
-        "049a4f2b297c9932ca779b75be9ca18c32d67ff2394515f8449496ea92435267",
-        "image@sha256:"
-        "17abac7ef72e7a1aaccd89892f7e2e62c9919d27473defe772be04ad78400ac2 pinned",
+        (
+            "install-semgrep: semgrep 1.186.0 installed "
+            "(sha256:9859707cb487949d594086ff37fa9e60a5c3c9cd7dc31cf57a9de1f11a357f8f)"
+        ),
+        (
+            "SHA256 digest of uploaded artifact zip is "
+            "049a4f2b297c9932ca779b75be9ca18c32d67ff2394515f8449496ea92435267"
+        ),
+        (
+            "image@sha256:"
+            "17abac7ef72e7a1aaccd89892f7e2e62c9919d27473defe772be04ad78400ac2 pinned"
+        ),
         "Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.whl (221 kB)",
         "(node:2475) [DEP0040] DeprecationWarning: The `punycode` module",
-        "commit e59d14cb153bb84a08267ff907baf1a95772092d "
-        "md5 d41d8cd98f00b204e9800998ecf8427e",
+        (
+            "commit e59d14cb153bb84a08267ff907baf1a95772092d "
+            "md5 d41d8cd98f00b204e9800998ecf8427e"
+        ),
     ],
 )
 def test_ruff_does_not_match_hash_or_hex_tokens(line: str) -> None:
@@ -158,8 +166,10 @@ async def test_sha256_log_without_ruff_output_is_not_lint() -> None:
         # Full format since ruff 0.12: location moved to a `-->` line.
         "F401 [*] `pathlib` imported but unused\n  --> unused.py:8:19\n",
         # Same, as GitHub Actions prints it with a timestamp on each line.
-        "2026-12-04T08:51:58.1Z F401 [*] `os` imported but unused\n"
-        "2026-12-04T08:51:58.2Z  --> src/app.py:1:8\n",
+        (
+            "2026-12-04T08:51:58.1Z F401 [*] `os` imported but unused\n"
+            "2026-12-04T08:51:58.2Z  --> src/app.py:1:8\n"
+        ),
         # Summary only, after --fix.
         "2026-12-04T08:51:58.3Z Found 3 errors (3 fixed, 0 remaining).\n",
     ],
