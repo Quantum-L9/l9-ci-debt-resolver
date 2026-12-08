@@ -46,6 +46,16 @@ class FeedbackEmissionPolicy:
 DEFAULT_EMISSION_POLICY = FeedbackEmissionPolicy()
 
 
+def gated_absence_reasons(
+    policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
+) -> frozenset[str]:
+    """The ``--no-sdk-evidence`` reasons this policy refuses to emit."""
+    gated: set[str] = set()
+    if not policy.subject_unbound_absence_reason:
+        gated.add(SUBJECT_UNBOUND)
+    return frozenset(gated)
+
+
 def enforce_emission_policy(
     document: Mapping[str, Any],
     policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,

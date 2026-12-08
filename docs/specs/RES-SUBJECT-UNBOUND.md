@@ -59,8 +59,9 @@ Master decision: FW-M2 as amended in [M-12] (seam 6), under FW-D8.
 - [x] With the switch explicitly on (in a test only), the event validates
   against the unchanged schema and is delivered.
 - [x] #93's gate tests pass unchanged.
-- [ ] No existing test is skipped, weakened or deleted, and CI is green.
-  See *Open item* below.
+- [x] No existing test is skipped or deleted. One existing test changes, under
+  the CTO's ruling; see *Existing test change* below.
+- [ ] CI is green on the published head.
 
 ## Implementation
 
@@ -77,6 +78,10 @@ needed its own change.
 - a check in `enforce_emission_policy` that refuses a document whose
   `limitations` contain that exact string. It runs before the existing
   `failure` checks, so it applies even to a document without `failure`.
+
+- `gated_absence_reasons(policy)`, which returns the `--no-sdk-evidence`
+  reasons a policy refuses to emit. With the default policy that is exactly
+  `{"subject_unbound"}`.
 
 The CLI does not import the constant, because `feedback` must not depend on
 `cli`. A test pins that the two spellings agree.
@@ -96,23 +101,45 @@ selects `subject_unbound` on its own.
 
 **Tests.** `tests/feedback/test_subject_unbound.py` holds 24 tests.
 `tests/feedback/test_feedback_sdk_binding.py` already covers
-`--no-sdk-evidence` (see *Open item*). `tests/feedback/test_emission_policy.py`,
-#93's gate tests, is unchanged and passes.
+`--no-sdk-evidence`; one of its tests changes (below).
+`tests/feedback/test_emission_policy.py`, #93's gate tests, is unchanged and
+passes.
 
-## Open item
+## Existing test change (CTO answer, option (a))
 
 `tests/feedback/test_feedback_sdk_binding.py::test_every_absence_reason_builds_a_valid_event`
-iterates every value of `NO_SDK_EVIDENCE_REASONS` and requires each to build an
+iterated every value of `NO_SDK_EVIDENCE_REASONS` and required each to build an
 event. With `subject_unbound` in the tuple and refused by default, as this
-brief requires, that existing test fails by construction. It is the only
-failure in `tests/feedback` and `tests/contracts`. Changing it is a contract
-decision held for the CTO.
+brief requires, it failed by construction. That was the only failure in
+`tests/feedback` and `tests/contracts`.
+
+**Classification: test defect.** The test encoded "every reason builds an
+event", and the operator's FW-D8 gate deliberately changes that contract for
+gated reasons. The file has no auditor-committed tests; its history is builder
+commit `0e392ae` (#86) only.
+
+The CTO approved option (a) on three conditions, all met:
+
+1. The loop is derived from `NO_SDK_EVIDENCE_REASONS` minus
+   `gated_absence_reasons(DEFAULT_EMISSION_POLICY)`, read from the policy
+   rather than a hard-coded list. A future reason is therefore built and
+   checked unless the policy gates it. The test asserts the gated set equals
+   exactly `{"subject_unbound"}` and is a subset of the CLI tuple.
+2. The existing assertion is unchanged: each non-gated reason builds a
+   schema-valid event (`_build` validates against the schema) carrying
+   `no SDK evidence: <reason>`. Added: each gated reason is refused under the
+   default policy with the named error `<reason> absence reason emission is
+   disabled`. Also added: turning the switch on empties the gated set.
+3. The switch-on case that builds and delivers a schema-valid event is
+   `test_enabled_switch_builds_a_schema_valid_event` in
+   `tests/feedback/test_subject_unbound.py`.
 
 ## Evidence
 
 - `tests/feedback/test_subject_unbound.py`: 24 passed.
-- `tests/feedback` and `tests/contracts` before the open item is resolved: 1
-  failed (the test above), all others passed.
+- Scoped run (`tests/feedback`, `contracts`, `classification`, `resilience`,
+  `activation`, `acquisition`, `correlation`, `sdk`, `providers`,
+  `delegation`): 453 passed, on a branch with `main` `e6956bfc` merged in.
 - `ruff check`, `ruff format --check` and strict `mypy src` are clean.
 - The full suite was not run in session (the gate refuses it); CI owns it.
 

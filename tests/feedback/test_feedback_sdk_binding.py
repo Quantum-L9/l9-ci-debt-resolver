@@ -19,6 +19,12 @@ from typing import Any
 import pytest
 
 from l9_debt_resolver import cli
+from l9_debt_resolver.feedback.emission import (
+    DEFAULT_EMISSION_POLICY,
+    FeedbackEmissionPolicy,
+    gated_absence_reasons,
+)
+from l9_debt_resolver.feedback.errors import FeedbackEmissionError
 from l9_debt_resolver.sdk.errors import SDKContractError, SnapshotMismatchError
 from tests.feedback.test_feedback_workflow_bundles import (
     ASSERTION_LOG,
@@ -215,9 +221,28 @@ def test_the_knowledge_source_is_exactly_one_known_option(
 def test_every_absence_reason_builds_a_valid_event(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # RES-SUBJECT-UNBOUND (FW-D8): a reason the default emission policy gates
+    # is refused by name instead of built. The gated set is read from the
+    # policy, so a future reason is built here unless the policy gates it.
+    gated = gated_absence_reasons(DEFAULT_EMISSION_POLICY)
+    assert gated == {"subject_unbound"}
+    assert gated <= set(cli.NO_SDK_EVIDENCE_REASONS)
     for reason in cli.NO_SDK_EVIDENCE_REASONS:
+        if reason in gated:
+            continue
         event = _build(monkeypatch, tmp_path, "--no-sdk-evidence", reason)
         assert f"no SDK evidence: {reason}" in event["limitations"]
+    for reason in sorted(gated):
+        with pytest.raises(
+            FeedbackEmissionError, match=f"{reason} absence reason emission is disabled"
+        ):
+            _build(monkeypatch, tmp_path, "--no-sdk-evidence", reason)
+    assert (
+        gated_absence_reasons(
+            FeedbackEmissionPolicy(subject_unbound_absence_reason=True)
+        )
+        == frozenset()
+    )
 
 
 def test_an_unknown_reason_is_refused_by_the_provider() -> None:
