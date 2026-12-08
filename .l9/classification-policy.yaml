@@ -29,6 +29,7 @@ approval_required_categories:
   - security_failure
 unsupported_categories:
   - infrastructure
+  - code_scanning_ratchet
   - unsupported
 prohibitions:
   - classification from job name alone

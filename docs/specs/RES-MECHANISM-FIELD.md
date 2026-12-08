@@ -110,8 +110,7 @@ route for it. A test pins that no rule, command rule or SDK metadata route
 yields `code_scanning_ratchet`.
 
 `.l9/classification-policy.yaml` and `.l9/repository-correlation-contract.yaml`
-also list categories. They are policy and contract documents outside this
-lane's write paths and are left unchanged.
+also list categories. They are updated under Amendment A1 below.
 
 **Emission switch** (`src/l9_debt_resolver/feedback/emission.py`):
 
@@ -135,6 +134,35 @@ Where the gate is enforced:
 Every send path goes through `FeedbackDeliveryService`, including `cli.py`
 `publish-feedback` via the loader. The builder takes `emission_policy` as a
 keyword with a default-off value, and the CLI passes none.
+
+## Amendment A1 (CTO decision after AUDIT FAIL at `13ec44e5`)
+
+Brief sha256 `833446d85a06f6e395c752839b8a47026def7254d35d63bf9e923ea346e0fcce`.
+The auditor's finding F1 (comment 7520874961) was contract drift:
+`.l9/repository-correlation-contract.yaml` `classification.categories` mirrored
+the classification-trace enum exactly at base, and after this PR it did not.
+The audit test is
+`test_audit_correlation_contract_mirrors_the_trace_category_enum` in the
+contracts schema tests.
+
+The lane's write paths now also include:
+
+- `.l9/repository-correlation-contract.yaml`, `classification.categories` only;
+- `.l9/classification-policy.yaml`, the category partition only.
+
+Changes:
+
+- `classification.categories` gains `code_scanning_ratchet` before
+  `unsupported`, so it mirrors the trace-schema enum exactly, in the same
+  order.
+- `classification-policy.yaml` gains `code_scanning_ratchet` in
+  `unsupported_categories`. This is fail-closed: a class that no rule produces
+  and nothing emits gets no automatic or approval-gated remediation.
+- Every category is in exactly one of `automatic_categories`,
+  `approval_required_categories` and `unsupported_categories`, and the three
+  together equal the trace enum.
+- The auditor's commit `13ec44e5` is in the branch (fast-forward, no rebase),
+  and its test file is unmodified by this amendment.
 
 ## Evidence
 
