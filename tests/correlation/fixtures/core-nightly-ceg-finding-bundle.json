@@ -1,0 +1,116 @@
+{
+  "SDK_version": "2.0.0",
+  "classifications": [
+    {
+      "finding_id": "fn_semgrep_04a9ba9dbbcd05d8cd25ce80d58fa47c186119789e8933af06e7cf4586c07de0",
+      "mode": "advisory",
+      "policy_key": "hygiene.python.broad-except",
+      "policy_version": "4",
+      "resolution_status": "explicit",
+      "used_default": false
+    }
+  ],
+  "coverage": [
+    {
+      "files_analyzed": 199,
+      "files_considered": 199,
+      "limitations": [],
+      "provider_id": "semgrep",
+      "status": "complete"
+    }
+  ],
+  "evidence": [
+    {
+      "attributes": {
+        "identity_mapping_version": null,
+        "identity_resolution_status": "trusted_metadata",
+        "metadata": {
+          "category": "correctness"
+        },
+        "provider_severity": "INFO"
+      },
+      "canonical_rule_id": "L9-PYTHON-BROAD-EXCEPT",
+      "confidence": "unknown",
+      "evidence_id": "ev_semgrep_f1cafbd166713071e84689ba78202053c90f624f8159562a497b4415212c8ef2",
+      "evidence_type": "static-analysis-match",
+      "identifiers": {
+        "semgrep_check_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except"
+      },
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 62,
+          "end_line": 5065,
+          "normalized_path": "engine/handlers.py",
+          "start_column": 5,
+          "start_line": 5044
+        }
+      ],
+      "message": "Bare or overly broad except clause swallows unrelated errors. Catch a specific exception type.",
+      "provider_fingerprint": "requires login",
+      "provider_id": "semgrep",
+      "provider_rule_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except",
+      "provider_version": "1.186.0",
+      "severity": "informational",
+      "snapshot_id": "7e7911e76e139d6c35d4d5e15c6190502327a753"
+    }
+  ],
+  "findings": [
+    {
+      "attributes": {
+        "identity_resolution_status": "trusted_metadata",
+        "semgrep_check_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except"
+      },
+      "canonical_rule_id": "L9-PYTHON-BROAD-EXCEPT",
+      "category": "correctness",
+      "confidence": "unknown",
+      "evidence_ids": [
+        "ev_semgrep_f1cafbd166713071e84689ba78202053c90f624f8159562a497b4415212c8ef2"
+      ],
+      "finding_id": "fn_semgrep_04a9ba9dbbcd05d8cd25ce80d58fa47c186119789e8933af06e7cf4586c07de0",
+      "fingerprint": "68098e4a88067657f2aed9975ca732fa7aae3a2393c38a93fbc2c011e37d455c",
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 62,
+          "end_line": 5065,
+          "normalized_path": "engine/handlers.py",
+          "start_column": 5,
+          "start_line": 5044
+        }
+      ],
+      "message": "Bare or overly broad except clause swallows unrelated errors. Catch a specific exception type.",
+      "provider_id": "semgrep",
+      "provider_rule_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except",
+      "severity": "informational",
+      "snapshot_id": "7e7911e76e139d6c35d4d5e15c6190502327a753"
+    }
+  ],
+  "generated_at": "2026-12-04T08:51:51Z",
+  "limitations": [],
+  "provider_failures": [],
+  "providers": [
+    {
+      "adapter_version": "1.0.0",
+      "mode": "execute",
+      "provider_id": "semgrep",
+      "provider_version": "1.186.0",
+      "required": false
+    }
+  ],
+  "schema": "l9.finding-bundle/v1",
+  "schema_version": "1.2.0",
+  "snapshot": {
+    "repository_root": ".",
+    "revision": "7e7911e76e139d6c35d4d5e15c6190502327a753",
+    "snapshot_id": "7e7911e76e139d6c35d4d5e15c6190502327a753"
+  },
+  "summary": {
+    "classification_count": 1,
+    "coverage_count": 1,
+    "evidence_count": 1,
+    "finding_count": 1,
+    "provider_count": 1,
+    "provider_failure_count": 0
+  }
+}
