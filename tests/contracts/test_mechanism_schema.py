@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from l9_debt_resolver.contracts.errors import SchemaValidationError
 from l9_debt_resolver.contracts.models import FailureClassification
@@ -142,3 +143,24 @@ def test_unknown_category_is_still_rejected() -> None:
     document["category"] = "code_scanning"
     with pytest.raises(SchemaValidationError):
         SchemaValidator(SCHEMAS / "classification-trace.schema.json").validate(document)
+
+
+# --- Auditor findings (independent audit of PR #93 at 45c431a5) --------------
+# Criterion (CTO relay, operator decision FW-D8 / master [M-3](c), and the lane
+# brief's objective 2): `code_scanning_ratchet` is added in every schema and
+# model that lists or mirrors the category list. The repository correlation
+# contract's `classification.categories` mirrors the classification-trace enum
+# exactly at base 77552d38 (ten categories, same order); after this PR the
+# schema has eleven and the contract ten, so the two category authorities
+# disagree.
+
+AUDIT_CONTRACT = ROOT / ".l9" / "repository-correlation-contract.yaml"
+
+
+def test_audit_correlation_contract_mirrors_the_trace_category_enum() -> None:
+    contract = yaml.safe_load(AUDIT_CONTRACT.read_text(encoding="utf-8"))
+    schema = json.loads(
+        (SCHEMAS / "classification-trace.schema.json").read_text(encoding="utf-8")
+    )
+    enum = schema["properties"]["category"]["enum"]
+    assert contract["classification"]["categories"] == enum
