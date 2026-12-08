@@ -127,6 +127,41 @@
             "boolean",
             "null"
           ]
+        },
+        "mechanism": {
+          "description": "Optional. The gate failure mechanism: what made the CI gate fail, for example a code-scanning ratchet whose open-finding count rose. It is NOT the established root cause of the failure, and it is NOT the underlying findings (the SDK findings the gate counted) or their remediation owner. Those four stay separate (operator decision FW-D8). Emission is off by default: the resolver does not put this object on the wire until the consumer has confirmed it accepts it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "class",
+            "owner",
+            "evidence_ref"
+          ],
+          "properties": {
+            "class": {
+              "description": "Gate mechanism class, for example code_scanning_ratchet.",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,99}$"
+            },
+            "owner": {
+              "description": "Owner of the gate mechanism (the repository or team that operates the gate), not the owner of the underlying findings and not the remediation owner. Null when the gate owner is unknown.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "evidence_ref": {
+              "description": "Opaque reference to the evidence that shows the mechanism fired, for example a job and line coordinate. Null when no reference is available.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 500
+            }
+          }
         }
       }
     },

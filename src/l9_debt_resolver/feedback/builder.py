@@ -12,6 +12,11 @@ from l9_debt_resolver.resolution.models import (
     ResolutionOutcome,
 )
 
+from .emission import (
+    DEFAULT_EMISSION_POLICY,
+    FeedbackEmissionPolicy,
+    enforce_emission_policy,
+)
 from .identity import (
     feedback_event_id,
     idempotency_key,
@@ -63,6 +68,7 @@ def build_feedback_event(
     validation_duration_bucket: str,
     graph_delta_accepted: bool | None,
     remediation_plan_id: str | None,
+    emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
 ) -> FeedbackEvent:
     classification = classification_trace
     event_type = TERMINAL_EVENT_TYPES.get(
@@ -174,6 +180,7 @@ def build_feedback_event(
     )
     document = event.as_dict()
     validate_feedback_event(document)
+    enforce_emission_policy(document, emission_policy)
     return event
 
 

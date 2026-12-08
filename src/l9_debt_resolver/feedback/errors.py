@@ -9,6 +9,10 @@ class FeedbackPrivacyError(FeedbackError):
     """An event contains prohibited or unsafe information."""
 
 
+class FeedbackEmissionError(FeedbackError):
+    """An event carries a field or category whose emission is switched off."""
+
+
 class FeedbackSchemaError(FeedbackError):
     """An event violates the public feedback schema."""
 

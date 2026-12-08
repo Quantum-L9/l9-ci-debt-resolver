@@ -10,6 +10,11 @@ from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 
+from .emission import (
+    DEFAULT_EMISSION_POLICY,
+    FeedbackEmissionPolicy,
+    enforce_emission_policy,
+)
 from .models import (
     DeliveryReceipt,
     FeedbackEvent,
@@ -22,8 +27,10 @@ class FeedbackOutbox:
         self,
         *,
         directory: Path,
+        emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
     ) -> None:
         self._directory = directory
+        self._emission_policy = emission_policy
 
     def enqueue(
         self,
@@ -31,6 +38,7 @@ class FeedbackOutbox:
         *,
         now: str,
     ) -> OutboxRecord:
+        enforce_emission_policy(event.as_dict(), self._emission_policy)
         record = OutboxRecord(
             record_id=namespaced_identity(
                 "feedback_outbox_",
