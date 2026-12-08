@@ -1,0 +1,45 @@
+{
+  "source": {
+    "repository": "Quantum-L9/l9-ci-core",
+    "run_id": "47301120016",
+    "run_attempt": 1,
+    "job_id": "144932703045",
+    "job_name": "Nightly Quantum-L9/Cognitive.Engine.Graphs",
+    "failed_step": "Update the nightly findings issue and apply the ratchet",
+    "endpoint": "GET repos/Quantum-L9/l9-ci-core/actions/jobs/144932703045/logs",
+    "log_sha256": "078b6dad5132d8b33511a4670e1a72b05e95f7a170fc1aa73204d3b4e290c973",
+    "log_lines": 3442,
+    "retrieved_at": "2026-12-08"
+  },
+  "excerpt_line_ranges": [
+    [
+      557,
+      557
+    ],
+    [
+      1095,
+      1105
+    ],
+    [
+      1126,
+      1126
+    ],
+    [
+      3290,
+      3297
+    ],
+    [
+      3431,
+      3434
+    ]
+  ],
+  "redaction": {
+    "redactor": "l9_debt_resolver.acquisition.redaction.LogRedactor",
+    "classes": [
+      "UNIX_PATH"
+    ]
+  },
+  "fixture": "run-47301120016-job-144932703045.log",
+  "fixture_sha256": "d9d0b1aec423314522ef0b9638d59beb9ed2b48750b8360edbd7341a162919c8",
+  "witness": "docs/evidence/RES-ACQ-WITNESS-2026-12-08.md @30d28ab3 (PR #90), defect D-C"
+}

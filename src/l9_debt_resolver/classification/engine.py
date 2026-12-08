@@ -54,7 +54,24 @@ class RootCauseClassifier:
             )
             category, raw_score = ranked[0]
             confidence = min(0.99, raw_score)
-            if (
+            tied = tuple(
+                name
+                for name, score in ranked
+                if abs(score - raw_score) <= _SCORE_TIE_TOLERANCE
+            )
+            if len(tied) > 1:
+                # An equal score is no evidence for either category. The
+                # alphabetical sort order must not pick one: report the
+                # ambiguity, split the score across the tied candidates and
+                # leave every candidate's signals in the trace.
+                category = "unsupported"
+                confidence = min(0.49, raw_score / len(tied))
+                limitations.add(
+                    "ambiguous root-cause signals: "
+                    + ", ".join(tied)
+                    + f" tie at score {raw_score:.4f}; no category was chosen"
+                )
+            elif (
                 len(ranked) > 1
                 and ranked[1][1] >= 0.70
                 and abs(raw_score - ranked[1][1]) < 0.15
@@ -208,6 +225,8 @@ class RootCauseClassifier:
             )
         )
 
+
+_SCORE_TIE_TOLERANCE = 1e-9
 
 _ALLOWED_CATEGORIES = {
     "configuration",
