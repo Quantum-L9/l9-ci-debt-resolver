@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -311,3 +312,55 @@ class TestDeclarationParsing:
         )
         assert (target.repository, target.revision) == (HOST, HOST_SHA)
         assert target.subject is None
+
+
+# --- Auditor findings (independent audit of PR #92 at df8fc49d, FW-D7) -------
+# Criteria: the CTO-relayed binding clarification (operator decision FW-D7,
+# 2026-12-08T14:34Z). Producer-owned structured evidence -- Core #449's Analyze
+# receipt `l9.core-analyze-receipt` (l9-ci-core 2ec62578,
+# `.l9/core-analyze-receipt.schema.json`) -- is used before log scraping, and
+# the lane spec names each field's source. The spec also dispositions (a) the
+# missing central-nightly feedback trigger, (b) nightly artifact discovery and
+# (c) the PR-only SDK lookup, as fixes or as owner-named findings.
+
+AUDIT_SPEC = (
+    Path(__file__).resolve().parents[2] / "docs" / "specs" / "RES-SUBJECT-ATTEMPT.md"
+)
+
+
+def _audit_spec_paragraphs() -> list[str]:
+    text = AUDIT_SPEC.read_text(encoding="utf-8")
+    return [block for block in text.split("\n\n") if block.strip()]
+
+
+def test_audit_spec_sources_execution_and_subject_from_the_core_analyze_receipt() -> (
+    None
+):
+    text = AUDIT_SPEC.read_text(encoding="utf-8")
+    assert "l9.core-analyze-receipt" in text
+    # Core's receipt field names (schema v3 at l9-ci-core 2ec62578).
+    for field in ("tested_revision", "workflow_path", "run_attempt", "repository"):
+        assert f"`{field}`" in text, f"spec does not name the source of {field}"
+
+
+@pytest.mark.parametrize(
+    ("item", "keywords"),
+    [
+        ("(a) central-nightly feedback trigger", ("nightly", "trigger")),
+        ("(b) nightly artifact discovery", ("nightly", "artifact", "discover")),
+        ("(c) PR-only SDK lookup", ("pr-only", "lookup")),
+    ],
+)
+def test_audit_spec_dispositions_each_known_gap(
+    item: str, keywords: tuple[str, ...]
+) -> None:
+    matches = [
+        block
+        for block in _audit_spec_paragraphs()
+        if all(word in block.lower() for word in keywords)
+    ]
+    assert matches, f"spec does not disposition {item}"
+    disposition = re.compile(r"(?i)\bowner\s*:|\bfixed\b|\blane\b")
+    assert any(disposition.search(block) for block in matches), (
+        f"{item} is mentioned without a fix, a named owner or an owning lane"
+    )

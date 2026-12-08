@@ -20,6 +20,7 @@ over REST on Core run 47301120016:
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -299,3 +300,55 @@ class TestParser:
         assert job.run_attempt == 2
         # `l9.failed-job/v1` is closed; the attempt is not added to it.
         assert "run_attempt" not in job.as_dict()
+
+
+# --- Auditor findings (independent audit of PR #92 at df8fc49d, FW-D7) -------
+# Criteria: the CTO-relayed binding clarification (operator decision FW-D7,
+# 2026-12-08T14:34Z): run_attempt is pinned and `filter=latest` is not used;
+# execution provenance (repository, run id, run_attempt, job id, workflow path
+# and revision) is bound explicitly and is never replaced by the subject.
+
+
+class TestAuditFWD7Execution:
+    @pytest.mark.asyncio
+    async def test_audit_provider_never_lists_jobs_with_filter_latest(self) -> None:
+        transport = _two_attempts()
+        provider = GitHubActionsProvider(token="token")
+        provider._transport = transport  # type: ignore[assignment]
+        try:
+            await provider.retrieve_failed_jobs(repository=REPOSITORY, run_id=RUN)
+        except (RemoteResponseError, ValueError, TypeError):
+            pass  # refusing an unpinned listing is an acceptable outcome
+        assert not any("filter=latest" in call for call in transport.json_calls)
+
+    @pytest.mark.asyncio
+    async def test_audit_evidence_binds_execution_workflow_path_and_revision(
+        self,
+    ) -> None:
+        workflow_path = ".github/workflows/nightly-sink.yml"
+        transport = _two_attempts()
+        for key in (BASE, f"{BASE}/attempts/1"):
+            transport.routes[key] = {**transport.routes[key], "path": workflow_path}
+        outcome = await _service(transport).acquire_with_bundles(
+            repository=REPOSITORY, run_id=RUN, run_attempt=1
+        )
+        assert outcome.report.evidence
+        for item in outcome.report.evidence:
+            evidence = json.dumps(item.as_dict(), sort_keys=True)
+            assert workflow_path in evidence, "workflow path is not bound"
+            assert HEAD_1 in evidence, "execution revision is not bound in evidence"
+
+    @pytest.mark.asyncio
+    async def test_audit_attempt_one_bundles_exist_and_bind_attempt_one_head(
+        self,
+    ) -> None:
+        # The lane's A3 test and schema test loop over `projection.bundles`;
+        # with this transport that tuple is empty, so their revision and
+        # schema assertions never execute. A3 needs projected evidence.
+        outcome = await _service(_two_attempts()).acquire_with_bundles(
+            repository=REPOSITORY, run_id=RUN, run_attempt=1
+        )
+        assert len(outcome.projection.bundles) == 2, outcome.projection.limitations
+        for bundle in outcome.projection.bundles:
+            assert bundle["revision"] == HEAD_1
+            assert bundle["evidence"]["artifact_provenance"]["run_attempt"] == 1
