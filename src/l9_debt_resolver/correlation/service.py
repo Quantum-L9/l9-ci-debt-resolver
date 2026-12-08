@@ -65,8 +65,16 @@ class RepositoryCorrelationService:
                 "the SDK knowledge does not describe the subject the failed log "
                 f"declares ({error})",
             ) from error
+        absent = _is_declared_absence(snapshot)
         declared_snapshot = target.subject.snapshot_id if target.subject else None
-        if declared_snapshot is not None and snapshot.snapshot_id != declared_snapshot:
+        # An explicit absence of SDK evidence (`--no-sdk-evidence`) supplies
+        # no knowledge, so there is no snapshot to hold to the declared one.
+        # Supplied knowledge is held to it unchanged (FW-D7).
+        if (
+            not absent
+            and declared_snapshot is not None
+            and snapshot.snapshot_id != declared_snapshot
+        ):
             raise SubjectBindingError(
                 SUBJECT_KNOWLEDGE_MISMATCH,
                 "the SDK knowledge snapshot is not the snapshot the failed log "
@@ -96,7 +104,8 @@ class RepositoryCorrelationService:
             frame for frame in frames if frame.path not in resolved_paths
         )
         limitations = set(snapshot.limitations)
-        binding = target.limitation()
+        # Nothing is bound when the evidence is absent, so no binding is claimed.
+        binding = None if absent else target.limitation()
         if binding is not None:
             limitations.add(binding)
         if not frames:
@@ -159,3 +168,24 @@ class RepositoryCorrelationService:
             ),
             limitations=tuple(sorted(limitations)),
         )
+
+
+#: The marks of `cli.AbsentSDKKnowledge`, the explicit absence of SDK evidence
+#: that `build-feedback-event --no-sdk-evidence <reason>` supplies. Both are set
+#: only there (`cli.py` `AbsentSDKKnowledge.open_repository_snapshot`): the
+#: snapshot id namespace and the absence limitation the event inherits.
+_ABSENT_SNAPSHOT_PREFIX = "snapshot_absent_"
+_ABSENT_LIMITATION_PREFIX = "no SDK evidence: "
+
+
+def _is_declared_absence(snapshot: object) -> bool:
+    snapshot_id = getattr(snapshot, "snapshot_id", "")
+    limitations = getattr(snapshot, "limitations", ())
+    return (
+        isinstance(snapshot_id, str)
+        and snapshot_id.startswith(_ABSENT_SNAPSHOT_PREFIX)
+        and any(
+            isinstance(item, str) and item.startswith(_ABSENT_LIMITATION_PREFIX)
+            for item in limitations
+        )
+    )
