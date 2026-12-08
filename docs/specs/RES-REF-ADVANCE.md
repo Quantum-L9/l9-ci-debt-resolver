@@ -4,18 +4,15 @@ Campaign: CI-CONSTELLATION-OPERATIONAL-CONVERGENCE (reporting campaign CI-CONSTE
 Repository: Quantum-L9/l9-ci-debt-resolver, base main `f3e8062f`, merged with main `e6956bfc`.
 Brief sha256: `42f331db77abb074aadc01ad5a0cb88bf07abacde83e6b6d50825bcd73b22ddd`.
 
-## Status: BLOCKED on a resolver defect found by this lane
+## Status: unblocked by RES-ABSENT-SUBJECT (#96)
 
-The workflow change below works for every located bundle. Advancing `RESOLVER_REF` also turns every *absence* for a cross-repository nightly subject into a crash:
+This lane found a resolver defect.
 
-- expired, missing or unusable artifacts;
-- the PR-lookup fallback.
-
-At `f3e8062f`, `build-feedback-event --no-sdk-evidence <reason>` raises `SubjectBindingError: subject_knowledge_mismatch` for evidence that carries an explicit subject with a declared `--snapshot-id`. The cause is in `src/l9_debt_resolver/correlation/service.py`: the declared-snapshot check is applied to `AbsentSDKKnowledge`, whose snapshot id is `snapshot_absent_…`. The event for that job is never built, and the job fails. On main the workflow still runs `0e392ae5`, which writes no subject records, so this does not happen there today.
-
-`tests/feedback/test_feedback_sink_lookup.py::TestPerBundleKnowledge::test_an_unlocatable_bundle_with_an_explicit_subject_still_publishes_an_absence` records the required behaviour and fails at `f3e8062f`.
-
-The fix is in resolver source, outside this lane's write paths. It must also merge to main before `RESOLVER_REF` can name it. This lane therefore stays unpublished until a resolver fix merges, and then re-pins to that merge.
+- **Defect.** At `f3e8062f` and `e6956bfc`, `build-feedback-event --no-sdk-evidence <reason>` raised `SubjectBindingError: subject_knowledge_mismatch` for evidence carrying an explicit cross-repository subject.
+- **Impact.** Every central nightly job whose bundle could not be located would lose its feedback event once `RESOLVER_REF` ran #92's resolver.
+- **Resolution.** Fixed as amendment A1, RES-ABSENT-SUBJECT, PR #96, merged as `858d42f5`. It went in a separate PR because `RESOLVER_REF` must name a main commit.
+- **Ordering.** This branch then merged main and re-pinned to `858d42f5`.
+- **Test.** `TestPerBundleKnowledge::test_an_unlocatable_bundle_with_an_explicit_subject_still_publishes_an_absence` now passes.
 
 ## OBJECTIVE (copied from the brief)
 
@@ -35,15 +32,15 @@ The fix is in resolver source, outside this lane's write paths. It must also mer
 
 | Acceptance | Evidence |
 |---|---|
-| `RESOLVER_REF` names a main commit that contains #92; the spec cites the SHA and REST evidence that it is on main | `e6956bfca50735322d018e99174134a6852a7322` (#91's merge). It is main's tip, and this branch has merged it (CTO directive: base on `e6956bfc`). It contains #92's merge `04a2702a0df8c0e4febb2d6bd036d499211843be` (`git merge-base --is-ancestor` true). `GET repos/Quantum-L9/l9-ci-debt-resolver/compare/e6956bfc...main` returned `identical`. Chosen over `04a2702a`: per "Bump both together" (`resolver-feedback.yml:49`) the pin names the commit this workflow version is based on, and it also carries #91 (D-C) and #93. The live dry run below ran at `f3e8062f` (the earlier pin; `src/` differs only by #91 and #93). **To be re-pinned to the merge of the defect fix** |
+| `RESOLVER_REF` names a main commit that contains #92; the spec cites the SHA and REST evidence that it is on main | `858d42f50f9eee8810a5b4a639501ea27fd3c1da`, main's merge of #96 (RES-ABSENT-SUBJECT). `GET repos/Quantum-L9/l9-ci-debt-resolver/commits/858d42f5` gives the subject line "fix(correlation): an explicit SDK-evidence absence no longer mismatches an explicit subject (RES-ABSENT-SUBJECT) (#96)". `GET …/compare/858d42f5...main` returned `identical`. It contains #92's merge `04a2702a0df8c0e4febb2d6bd036d499211843be` (`git merge-base --is-ancestor` true). Why this commit: it is the first main commit with both #92's subject binding and #96's absence fix, both of which the per-bundle pass needs. It is also the commit this workflow version is based on ("Bump both together", `resolver-feedback.yml:49`). Earlier pins were `f3e8062f`, then `e6956bfc` (CTO directive), each superseded |
 | Run 47301120016 attempt 1 has 4 bundles; a dry run against recorded REST responses and artifacts shows 4 separate knowledge documents, each bound to its own subject repository and revision, no SnapshotMismatchError, and the execution identity unchanged | Committed: `TestPerBundleKnowledge::test_four_bundles_four_knowledge_documents_each_bound_to_its_subject`, using the 4 real bundles and the real resolver CLI. Live, see the next section |
 | For a single-bundle PR-analysis run, behaviour is unchanged | `tests/feedback/test_feedback_sdk_lookup.py` and `test_feedback_workflow_bundles.py` pass unchanged |
 | A bundle whose subject cannot be bound never falls back to the host head | `test_a_bundle_without_an_explicit_subject_never_falls_back_to_the_host`, `test_a_subject_record_for_another_revision_is_not_bound` |
-| actionlint, zizmor and sha-pins green; no test skipped, weakened or deleted; CI green | actionlint 1.7.12 exit 0; zizmor 1.33.1 "No findings (1 suppressed)", same as main; `uses:` unchanged (3, all SHA-pinned). CI: NOT RUN (unpublished, see Status) |
+| actionlint, zizmor and sha-pins green; no test skipped, weakened or deleted; CI green | actionlint 1.7.12 exit 0; zizmor 1.33.1 "No findings (1 suppressed)", same as main; `uses:` unchanged (3, all SHA-pinned). CI: on the PR |
 
 ### Live dry run (REST GET only, no publish)
 
-`resolver-feedback.yml`'s own "Acquire failed run", "Locate SDK finding bundle" and "Build feedback event" scripts were run for `Quantum-L9/l9-ci-core` run 47301120016, attempt 1. They used the resolver at `f3e8062f` and live REST, and every step exited 0.
+`resolver-feedback.yml`'s own "Acquire failed run", "Locate SDK finding bundle" and "Build feedback event" scripts were run for `Quantum-L9/l9-ci-core` run 47301120016, attempt 1. They used the resolver at `858d42f5`, the pinned `RESOLVER_REF`, and live REST, and every step exited 0. The same run at `f3e8062f` gave the same bindings.
 
 | Evidence (job) | Execution identity (unchanged) | Knowledge, bound subject |
 |---|---|---|
@@ -60,7 +57,7 @@ The fix is in resolver source, outside this lane's write paths. It must also mer
 Observed but outside this lane:
 
 - `correlation.finding_ids` is empty: nightly logs carry no stack frames.
-- `failure.category` is `compilation`: D-C, PR #91.
+- `failure.category` is `unsupported` at `858d42f5`. It was `compilation` at `f3e8062f`, before #91 (D-C).
 
 ## Design (`.github/workflows/resolver-feedback.yml`)
 
@@ -90,5 +87,6 @@ Observed but outside this lane:
 
 ## Results
 
-- `tests/feedback` after merging main `e6956bfc`: 103 passed, plus the 1 failing test above.
-- Against main's workflow, the per-bundle and witness tests fail (4 of 13).
+- **Affected groups** after merging main `858d42f5`: acquisition, providers, sdk, correlation, activation, feedback, architecture, contracts, classification and runtime, 443 passed and 0 failed. `tests/feedback/test_feedback_sink_lookup.py` passes 14/14.
+- **Lint and types:** `ruff check` and `mypy src` are clean.
+- **Against main's workflow:** the per-bundle and witness tests fail.

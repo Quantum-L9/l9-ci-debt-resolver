@@ -47,10 +47,11 @@ jobs:
     timeout-minutes: 20
     env:
       # Pin to the resolver commit that carries this workflow. Bump both together.
-      # e6956bfc is main's tip this workflow is based on (#91). It contains
-      # #92's merge 04a2702a (RES-SUBJECT-ATTEMPT): explicit subject binding and
-      # the pinned run attempt that the per-bundle knowledge pass relies on.
-      RESOLVER_REF: "e6956bfca50735322d018e99174134a6852a7322"
+      # 858d42f5 is main's merge of #96 (RES-ABSENT-SUBJECT): an explicit
+      # --no-sdk-evidence absence no longer mismatches an explicit subject. It
+      # contains #92's merge 04a2702a (RES-SUBJECT-ATTEMPT): explicit subject
+      # binding and the pinned run attempt the per-bundle knowledge pass needs.
+      RESOLVER_REF: "858d42f50f9eee8810a5b4a639501ea27fd3c1da"
     steps:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
