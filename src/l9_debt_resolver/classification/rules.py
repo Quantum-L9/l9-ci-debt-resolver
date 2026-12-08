@@ -58,9 +58,10 @@ RULES = (
         # same line as `error` (MSVC `error C2065`, C# `error CS0103`).
         # `[ \t]` and the case-sensitive prefix keep a GitHub Actions input
         # echo (`if-no-files-found: error`) from reaching the next line's
-        # timestamp year (`2026-12-04T...`).
+        # timestamp year (`2026-12-04T...`). `TS<nnnn>` is excluded: the
+        # TypeScript compiler diagnostic belongs to `typescript_compile`.
         re.compile(
-            r"(?im)(?:\berror[ \t]+(?-i:[A-Z]{1,3}\d{3,5})\b|"
+            r"(?im)(?:\berror[ \t]+(?-i:(?!TS\d)[A-Z]{1,3}\d{3,5})\b|"
             r"\bfatal error:|"
             r"\bcompilation failed\b|"
             r"\bcould not compile\b)"
