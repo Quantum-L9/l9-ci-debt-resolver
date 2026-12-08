@@ -170,3 +170,37 @@ class TestSameRepositoryAbsenceUnchanged:
         service = RepositoryCorrelationService(Recording("artifact_expired"))
         asyncio.run(service.correlate(_bundle(JOB_LOG, _provenance())))
         assert seen == {"repository": SUBJECT, "revision": SUBJECT_SHA}
+
+
+# --- Auditor findings (independent audit of PR #96 at b125c34c, FW-D7) -------
+# Criterion (CTO relay, FW-D7 binding): supplied knowledge must still equal the
+# evaluated subject; nothing about SnapshotMismatchError is weakened, and only
+# the absence path changes. `_is_declared_absence` recognises an absence by two
+# string marks, a `snapshot_absent_` snapshot-id prefix and a `no SDK evidence:`
+# limitation. A supplied knowledge document carries both fields from its
+# producer (the SDK bundle's `snapshot.snapshot_id` and `limitations`), so a
+# supplied document bearing those marks skips the declared snapshot-id check.
+# At e6956bfc it raises; the absence must be recognised by what supplied it
+# (`AbsentSDKKnowledge`), not by strings a document can carry.
+
+
+def test_audit_supplied_knowledge_with_absence_marks_still_raises() -> None:
+    from l9_debt_resolver.sdk.document_adapter import DocumentSDKKnowledgeProvider
+    from l9_debt_resolver.sdk.finding_bundle_adapter import (
+        FindingBundleKnowledgeAdapter,
+    )
+
+    from .test_subject_binding import FINDING_BUNDLE
+
+    document = FindingBundleKnowledgeAdapter().build_from_path(
+        FINDING_BUNDLE, repository=SUBJECT
+    )
+    document = json.loads(json.dumps(document))
+    document["snapshot"]["snapshot_id"] = "snapshot_absent_" + "0" * 64
+    document["snapshot"]["limitations"] = [
+        *document["snapshot"].get("limitations", []),
+        "no SDK evidence: artifact_expired",
+    ]
+    knowledge = DocumentSDKKnowledgeProvider(document)
+    with pytest.raises(SnapshotMismatchError):
+        _correlate(_bundle(JOB_LOG, _provenance()), knowledge)
