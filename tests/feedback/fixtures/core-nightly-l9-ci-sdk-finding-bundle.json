@@ -1,0 +1,99 @@
+{
+  "SDK_version": "2.0.0",
+  "classifications": [],
+  "coverage": [
+    {
+      "files_analyzed": 211,
+      "files_considered": 211,
+      "limitations": [],
+      "provider_id": "semgrep",
+      "status": "complete"
+    }
+  ],
+  "evidence": [
+    {
+      "attributes": {
+        "identity_mapping_version": "1",
+        "identity_resolution_status": "explicit_mapping",
+        "metadata": {
+          "category": "security",
+          "confidence": "HIGH",
+          "cwe": [
+            "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+          ],
+          "impact": "HIGH",
+          "likelihood": "MEDIUM",
+          "owasp": [
+            "A01:2017 - Injection",
+            "A03:2021 - Injection",
+            "A05:2025 - Injection"
+          ],
+          "references": [
+            "https://semgrep.dev/docs/cheat-sheets/python-command-injection/"
+          ],
+          "technology": [
+            "flask"
+          ],
+          "vulnerability_class": [
+            "Command Injection"
+          ]
+        },
+        "provider_severity": "ERROR"
+      },
+      "canonical_rule_id": "l9:semgrep:python.django.security.injection.command.subprocess-injection.subprocess-injection",
+      "confidence": "unknown",
+      "evidence_id": "ev_semgrep_ce6f241059ecbf304e67b97f305ddddca5fa066d12a8d9eb49bbb88c046cb0cd",
+      "evidence_type": "static-analysis-match",
+      "identifiers": {
+        "semgrep_check_id": "python.django.security.injection.command.subprocess-injection.subprocess-injection"
+      },
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 14,
+          "end_line": 188,
+          "normalized_path": "l9_ci/providers/semgrep/provider.py",
+          "start_column": 25,
+          "start_line": 180
+        }
+      ],
+      "message": "Detected user input entering a `subprocess` call unsafely. This could result in a command injection vulnerability. An attacker could use this vulnerability to execute arbitrary commands on the host, which allows them to download malware, scan sensitive data, or run any command they wish on the server. Do not let users choose the command to run. In general, prefer to use Python API versions of system commands. If you must use subprocess, use a dictionary to allowlist a set of commands.",
+      "provider_fingerprint": "requires login",
+      "provider_id": "semgrep",
+      "provider_rule_id": "python.django.security.injection.command.subprocess-injection.subprocess-injection",
+      "provider_version": "1.186.0",
+      "severity": "high",
+      "snapshot_id": "e9407b71054eca7d2c1c2fdef9e63e6dbf268a02"
+    }
+  ],
+  "findings": [],
+  "generated_at": "2026-12-04T08:51:49Z",
+  "limitations": [
+    "framework rule python.django.security.injection.command.subprocess-injection.subprocess-injection not applicable: django is not detected in this repository; 1 finding(s) withheld, evidence kept (l9_ci/providers/semgrep/provider.py:180)"
+  ],
+  "provider_failures": [],
+  "providers": [
+    {
+      "adapter_version": "1.0.0",
+      "mode": "execute",
+      "provider_id": "semgrep",
+      "provider_version": "1.186.0",
+      "required": false
+    }
+  ],
+  "schema": "l9.finding-bundle/v1",
+  "schema_version": "1.2.0",
+  "snapshot": {
+    "repository_root": ".",
+    "revision": "e9407b71054eca7d2c1c2fdef9e63e6dbf268a02",
+    "snapshot_id": "e9407b71054eca7d2c1c2fdef9e63e6dbf268a02"
+  },
+  "summary": {
+    "classification_count": 0,
+    "coverage_count": 1,
+    "evidence_count": 1,
+    "finding_count": 0,
+    "provider_count": 1,
+    "provider_failure_count": 0
+  }
+}

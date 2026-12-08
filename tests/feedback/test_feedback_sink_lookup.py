@@ -31,6 +31,7 @@ The slug is `re.sub(r"[^a-z0-9]+", "-", repository.lower()).strip("-")`
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import zipfile
@@ -119,10 +120,14 @@ class TestWitnessRun:
         assert selection["subject_repository"] == "Quantum-L9/Cognitive.Engine.Graphs"
         assert selection["analysis_revision"] == CEG_REVISION
         assert selection["finding_count"] == 1
-        # Located, so not "no analysis run". It is not bound to the run head
-        # at this RESOLVER_REF, and the event names exactly that.
-        assert outputs["sdk-evidence"] == "absent"
-        assert outputs["sdk-absence-reason"] == "revision_unbound"
+        # Located, so not "no analysis run": each evidence bundle gets its own
+        # record (RES-REF-ADVANCE). This fixture's evidence carries no explicit
+        # subject record, so the bundle is not bound -- never to the run head --
+        # and its record names exactly that.
+        assert outputs["sdk-evidence"] == "per_bundle"
+        assert outputs["sdk-absence-reason"] == ""
+        (record,) = _own_run(job)["records"].values()
+        assert record == {"mode": "absent", "reason": "revision_unbound"}
         assert outputs["analysis-run-id"] == RUN
         assert outputs["analysis-revision"] == CEG_REVISION
         # The PR-analysis lookup is not consulted once the run's own bundle
@@ -277,3 +282,236 @@ class TestPullRequestShapeUnchanged:
         assert _own_run(job)["status"] == "not_nightly"
         assert not any(f"actions/runs/{RUN}/artifacts" in u for u in _requested(job))
         assert outputs["sdk-absence-reason"] == "no_analysis_run"
+
+
+# ---------------------------------------------------------------------------
+# RES-REF-ADVANCE: one knowledge document per located bundle, bound to its own
+# subject by the real resolver at RESOLVER_REF (the harness runs the real
+# `build-sdk-knowledge` and `build-feedback-event`; only acquisition and
+# publication are stubbed).
+#
+# All four failed jobs of run 47301120016 attempt 1 and their real bundles:
+# the four `fixtures/core-nightly-*-finding-bundle.json` are the run's artifacts
+# (15824114727 CEG, 15824556397 l9-ci-core, 15823488617 l9-ci-sdk, 15825400082
+# Cursor-Governance), each trimmed to at most one finding; every one validates
+# against l9-ci-sdk `finding-bundle.schema.json` at 7de738e9.
+# `fixtures/core-nightly-47301120016-sdk-invocations.json` holds each job's
+# real, redacted `Executing SDK command:` line from its acquired log.
+# ---------------------------------------------------------------------------
+
+HOST = "Quantum-L9/l9-ci-core"
+HOST_SHA = "e59d14cb153bb84a08267ff907baf1a95772092d"
+INVOCATIONS = json.loads(
+    (HERE / "fixtures" / "core-nightly-47301120016-sdk-invocations.json").read_text(
+        "utf-8"
+    )
+)
+SUBJECTS = {
+    "Nightly Quantum-L9/Cognitive.Engine.Graphs": (
+        "Quantum-L9/Cognitive.Engine.Graphs",
+        CEG_REVISION,
+        CEG_ARTIFACT_ID,
+        "cognitive-engine-graphs",
+        "ceg",
+    ),
+    "Nightly Quantum-L9/l9-ci-core": (
+        "Quantum-L9/l9-ci-core",
+        HOST_SHA,
+        15824556397,
+        "l9-ci-core",
+        "l9-ci-core",
+    ),
+    "Nightly Quantum-L9/l9-ci-sdk": (
+        "Quantum-L9/l9-ci-sdk",
+        "e9407b71054eca7d2c1c2fdef9e63e6dbf268a02",
+        15823488617,
+        "l9-ci-sdk",
+        "l9-ci-sdk",
+    ),
+    "Nightly Quantum-L9/Cursor-Governance": (
+        "Quantum-L9/Cursor-Governance",
+        "a5a0c85bccc5f7ccb57f19f18d6de759178b77c6",
+        15825400082,
+        "cursor-governance",
+        "cursor-governance",
+    ),
+}
+CLOSING = (
+    "2026-12-04T08:54:57.1215990Z ##[error]ratchet failed\n"
+    "2026-12-04T08:54:57.1373537Z ##[error]Process completed with exit code 1.\n"
+)
+
+
+def _acquired_bundle(job_name: str, *, explicit_subject: bool = True) -> dict[str, Any]:
+    """An evidence bundle as acquisition at RESOLVER_REF writes it."""
+    from l9_debt_resolver.acquisition.subject import (
+        EXECUTION_SOURCES,
+        declared_subject,
+    )
+
+    job_id = INVOCATIONS[job_name]["job_id"]
+    log = INVOCATIONS[job_name]["invocation"] + "\n" + CLOSING
+    bundle = _nightly_bundle(job_name, job_id=job_id)
+    bundle["repository"], bundle["revision"] = HOST, HOST_SHA
+    bundle["redacted_log"] = log
+    bundle["evidence"]["run_id"] = bundle["failed_job"]["run_id"] = RUN
+    bundle["evidence"]["log_sha256"] = hashlib.sha256(log.encode()).hexdigest()
+    bundle["evidence"]["log_size_bytes"] = len(log.encode())
+    provenance = bundle["evidence"]["artifact_provenance"]
+    provenance["run_attempt"] = 1
+    provenance["execution"] = {
+        "repository": HOST,
+        "run_id": RUN,
+        "run_attempt": 1,
+        "job_id": job_id,
+        "workflow_path": ".github/workflows/nightly-sink.yml",
+        "workflow_revision": HOST_SHA,
+        "sources": dict(EXECUTION_SOURCES),
+    }
+    if explicit_subject:
+        subject = declared_subject(log)
+        assert subject is not None
+        provenance["subject"] = subject.as_dict()
+    return bundle
+
+
+def _serve_all(job: _Job, tmp_path: Path) -> None:
+    job.routes[OWN_LISTING] = LISTING
+    for repository, _, artifact_id, slug_tail, fixture in SUBJECTS.values():
+        data = (
+            HERE / "fixtures" / f"core-nightly-{fixture}-finding-bundle.json"
+        ).read_bytes()
+        member = f"l9/nightly-quantum-l9-{slug_tail}/finding-bundle.json"
+        archive = _archive(tmp_path, f"{artifact_id}.zip", {member: data})
+        job.routes[f"actions/artifacts/{artifact_id}/zip"] = {"file": str(archive)}
+        del repository
+
+
+class TestPerBundleKnowledge:
+    @pytest.fixture(autouse=True)
+    def _core_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The failed run's host: Core at its own revision.
+        monkeypatch.setattr(workflow, "REPOSITORY", HOST)
+        monkeypatch.setattr(workflow, "HEAD_SHA", HOST_SHA)
+
+    def test_four_bundles_four_knowledge_documents_each_bound_to_its_subject(
+        self, tmp_path: Path
+    ) -> None:
+        job = _Job(tmp_path, [_acquired_bundle(name) for name in SUBJECTS])
+        _serve_all(job, tmp_path)
+
+        outputs = job.run(until="Build feedback event")
+
+        assert outputs["sdk-evidence"] == "per_bundle"
+        records = _own_run(job)["records"]
+        assert len(records) == 4
+        knowledge_paths = set()
+        for record in records.values():
+            assert record["mode"] == "subject", record
+            knowledge = json.loads((job.root / record["knowledge"]).read_text("utf-8"))
+            job_name = next(
+                name
+                for name, subject in SUBJECTS.items()
+                if subject[0] == record["subject_repository"]
+            )
+            repository, revision = SUBJECTS[job_name][:2]
+            # Bound to its own subject, never to the host head (unless the
+            # subject is the host itself, as for Core's own leg).
+            assert (knowledge["repository"], knowledge["revision"]) == (
+                repository,
+                revision,
+            )
+            assert knowledge["snapshot"]["revision"] == revision
+            knowledge_paths.add(record["knowledge"])
+        # Four separate documents: no two subjects share one.
+        assert len(knowledge_paths) == 4
+
+        built = job.invocations("build-feedback-event")
+        assert len(built) == 4
+        assert {args[args.index("--SDK-knowledge") + 1] for args in built} == (
+            knowledge_paths
+        )
+        # No SnapshotMismatchError: the real resolver built every event, and
+        # each carries its knowledge's capability profile.
+        events = [
+            json.loads(path.read_text("utf-8"))
+            for path in sorted((job.root / "feedback-events").glob("event_*.json"))
+        ]
+        assert len(events) == 4
+        for event in events:
+            workflow._validate(event)
+            assert event["correlation"]["capability_profile"], event["limitations"]
+            assert event["failure"]["attempt_number"] == 1
+        # The execution identity is the event's identity: one host, one
+        # pseudonym, whatever subject each bundle evaluated.
+        assert len({event["repository_pseudonym"] for event in events}) == 1
+        subject_bound = [
+            event
+            for event in events
+            if any(
+                item.startswith("sdk evidence bound to the scanned subject")
+                for item in event["limitations"]
+            )
+        ]
+        # Three cross-repository subjects; Core's own leg binds directly.
+        assert len(subject_bound) == 3
+
+    def test_a_bundle_without_an_explicit_subject_never_falls_back_to_the_host(
+        self, tmp_path: Path
+    ) -> None:
+        names = list(SUBJECTS)
+        bundles = [
+            _acquired_bundle(names[0], explicit_subject=False),
+            *(_acquired_bundle(name) for name in names[1:]),
+        ]
+        job = _Job(tmp_path, bundles)
+        _serve_all(job, tmp_path)
+
+        job.run(until="Build feedback event")
+
+        records = _own_run(job)["records"]
+        unbound = [r for r in records.values() if r["mode"] != "subject"]
+        assert unbound == [{"mode": "absent", "reason": "revision_unbound"}]
+        built = job.invocations("build-feedback-event")
+        absent = [args for args in built if "--no-sdk-evidence" in args]
+        assert len(absent) == 1
+        assert absent[0][absent[0].index("--no-sdk-evidence") + 1] == "revision_unbound"
+        assert "--SDK-knowledge" not in absent[0]
+
+    def test_a_subject_record_for_another_revision_is_not_bound(
+        self, tmp_path: Path
+    ) -> None:
+        bundle = _acquired_bundle(next(iter(SUBJECTS)))
+        bundle["evidence"]["artifact_provenance"]["subject"]["revision"] = "f" * 40
+        job = _Job(tmp_path, [bundle])
+        _serve_all(job, tmp_path)
+
+        job.run(until="Locate SDK finding bundle")
+
+        (record,) = _own_run(job)["records"].values()
+        assert record == {"mode": "absent", "reason": "revision_unbound"}
+
+    def test_an_unlocatable_bundle_with_an_explicit_subject_still_publishes_an_absence(
+        self, tmp_path: Path
+    ) -> None:
+        """Found on this lane (RES-REF-ADVANCE): at RESOLVER_REF f3e8062f the
+        resolver refuses `--no-sdk-evidence` for evidence that carries an
+        explicit cross-repository subject (`subject_knowledge_mismatch`: the
+        absent snapshot is not the declared snapshot), so the event for an
+        expired, missing or unusable nightly bundle is never built. The
+        absence must still reach the event."""
+        listing = copy.deepcopy(LISTING)
+        for item in listing["artifacts"]:
+            item["expired"] = True
+        job = _Job(tmp_path, [_acquired_bundle(next(iter(SUBJECTS)))])
+        job.routes[OWN_LISTING] = listing
+
+        job.run(until="Build feedback event")
+
+        (built,) = job.invocations("build-feedback-event")
+        assert built[built.index("--no-sdk-evidence") + 1] == "artifact_expired"
+        (event,) = (job.root / "feedback-events").glob("event_*.json")
+        assert (
+            "no SDK evidence: artifact_expired"
+            in json.loads(event.read_text())["limitations"]
+        )
