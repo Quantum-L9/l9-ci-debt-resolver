@@ -241,3 +241,29 @@ async def test_generic_exit_code_alone_is_unsupported() -> None:
     assert trace.category == "unsupported"
     assert trace.matched_signals == ()
     assert trace.confidence == 0.0
+
+
+# --- Auditor findings (independent audit of PR #91 at 73d458ed) -------------
+# The established `typescript_compile` rule (category `type_failure`) owns the
+# TypeScript compiler diagnostic `error TS<nnnn>:`. A lone, real `tsc` error is
+# a type-check positive and must classify `type_failure`. At base 77552d38 it
+# was `lint_failure` (the old ruff pattern read `TS2304` as a rule code: D-C
+# noise). At this head the widened `compiler_error` prefix `[A-Z]{1,3}` matches
+# `TS2304`, so the line ties compilation/type_failure and classifies
+# `unsupported`: the real positive still does not classify.
+
+AUDIT_TSC_ERROR = "src/app.ts(3,7): error TS2304: Cannot find name 'foo'.\n"
+
+
+def test_audit_compiler_error_does_not_claim_a_typescript_diagnostic() -> None:
+    assert _rule("compiler_error").pattern.search(AUDIT_TSC_ERROR) is None
+
+
+@pytest.mark.asyncio
+async def test_audit_real_tsc_error_classifies_as_type_failure() -> None:
+    trace = await _classify(
+        AUDIT_TSC_ERROR + "##[error]Process completed with exit code 2.\n"
+    )
+    assert "typescript_compile" in _signals(trace)
+    assert trace.category == "type_failure"
+    assert not any(item.startswith("ambiguous") for item in trace.limitations)
