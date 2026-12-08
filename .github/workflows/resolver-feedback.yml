@@ -97,19 +97,29 @@ jobs:
           if [ ! -s evidence/index.json ]; then echo "no evidence index"; fi
 
       - name: Locate SDK finding bundle
-        # The SDK evidence for a failed run is the finding bundle that the
-        # repository's own L9 Analysis run uploaded for the same head commit
-        # (l9.finding-bundle/v1 in l9-semgrep-pr-semgrep-<run_id>-<attempt>).
-        # Correlation keys on the failed run's head_sha; the bundle's own
-        # snapshot.revision is the commit Analysis checked out and is kept as
-        # it is. No match is recorded as an absence with a reason, never as a
-        # made-up document.
+        # The SDK evidence for a failed run is looked for in two places, in
+        # this order (RES-SINK-LOOKUP, docs/specs/RES-SINK-LOOKUP.md):
+        #  1. The failed run itself, at its own run id and attempt. A central
+        #     nightly-sink job ("Nightly <owner/name>") uploads its own bundle
+        #     as l9-semgrep-nightly-<slug>-<run_id>-<attempt>, member
+        #     l9/nightly-<slug>/finding-bundle.json (l9-ci-core
+        #     nightly-sink.yml at e59d14cb and 2ec62578, lines 68, 84, 213).
+        #     The attempt is the caller's workflow_run.run_attempt, never
+        #     "latest".
+        #  2. Otherwise the repository's own L9 Analysis run for the same head
+        #     commit (l9.finding-bundle/v1 in
+        #     l9-semgrep-pr-semgrep-<run_id>-<attempt>). Correlation keys on
+        #     the failed run's head_sha; the bundle's own snapshot.revision is
+        #     the commit Analysis checked out and is kept as it is.
+        # No match is recorded as an absence with a reason, never as a made-up
+        # document. `no_analysis_run` is used only when neither source has one.
         id: sdk
         if: steps.acquire.outputs.usable == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ inputs.repository || github.repository }}
           RUN_ID: ${{ inputs.run-id }}
+          ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
         run: |
           set -euo pipefail
           api() {
@@ -166,6 +176,120 @@ jobs:
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
           HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["head_sha"])')"
+          # 1. The failed run's own nightly bundles, at this run id and attempt.
+          python - "${RUN_ID}" "${ATTEMPT_NUMBER}" <<'PY'
+          import io, json, os, pathlib, re, subprocess, sys, zipfile
+          run_id, attempt = sys.argv[1], sys.argv[2]
+          own = {"decision": "pr_lookup", "status": "not_nightly", "selections": []}
+          lookup = json.load(open("sdk/lookup.json"))
+
+          def api(path):
+              done = subprocess.run(
+                  ["curl", "-fsSL",
+                   "-H", f"Authorization: Bearer {os.environ['GH_TOKEN']}",
+                   "-H", "Accept: application/vnd.github+json",
+                   f"https://api.github.com/repos/{os.environ['REPOSITORY']}/{path}"],
+                  capture_output=True,
+              )
+              return done.stdout if done.returncode == 0 else None
+
+          def slug(repository):
+              # Core's matrix slug (l9-ci-core tools/promotion_canary.py:1427).
+              return re.sub(r"[^a-z0-9]+", "-", repository.lower()).strip("-")
+
+          # The nightly-sink job is named "Nightly <owner/name>"
+          # (nightly-sink.yml:68); only such jobs are looked for here.
+          wanted = {}
+          for path in sorted(pathlib.Path("evidence").glob("evidence_*.json")):
+              job = json.loads(path.read_text(encoding="utf-8")).get("failed_job") or {}
+              found = re.fullmatch(r"Nightly ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", str(job.get("name", "")))
+              if found:
+                  matrix_id = "nightly-" + slug(found.group(1))
+                  wanted[f"l9-semgrep-{matrix_id}-{run_id}-{attempt}"] = {
+                      "job_name": job["name"],
+                      "subject_repository": found.group(1),
+                      "member": f"l9/{matrix_id}/finding-bundle.json",
+                  }
+          if wanted and not re.fullmatch(r"[1-9][0-9]*", attempt):
+              own.update(status="unavailable", reason="lookup_unavailable")
+          elif wanted:
+              listed, page = [], 1
+              while page <= 10:
+                  raw = api(f"actions/runs/{run_id}/artifacts?per_page=100&page={page}")
+                  try:
+                      items = json.loads(raw).get("artifacts") if raw is not None else None
+                  except (ValueError, AttributeError):
+                      items = None
+                  if not isinstance(items, list):
+                      listed = None
+                      break
+                  listed.extend(item for item in items if isinstance(item, dict))
+                  if len(items) < 100:
+                      break
+                  page += 1
+              if listed is None:
+                  own.update(status="unavailable", reason="lookup_unavailable")
+              else:
+                  # Exact names only: the name carries the run id and the
+                  # attempt, so another attempt's bundle is never selected.
+                  matching = [
+                      item for item in listed
+                      if item.get("name") in wanted
+                      and str((item.get("workflow_run") or {}).get("id", run_id)) == run_id
+                  ]
+                  live = [item for item in matching if not item.get("expired")]
+                  if not matching:
+                      own.update(status="none", reason="artifact_missing")
+                  elif not live:
+                      own.update(status="none", reason="artifact_expired")
+                  else:
+                      reasons = []
+                      for item in sorted(live, key=lambda value: value["name"]):
+                          selection = {"artifact_id": item["id"], "artifact_name": item["name"], **wanted[item["name"]]}
+                          data = api(f"actions/artifacts/{item['id']}/zip")
+                          if data is None or not zipfile.is_zipfile(io.BytesIO(data)):
+                              reasons.append("artifact_download_failed")
+                              continue
+                          with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                              if selection["member"] not in archive.namelist():
+                                  reasons.append("artifact_missing_finding_bundle")
+                                  continue
+                              try:
+                                  bundle = json.loads(archive.read(selection["member"]))
+                              except ValueError:
+                                  bundle = None
+                          if not isinstance(bundle, dict) or bundle.get("schema") != "l9.finding-bundle/v1":
+                              reasons.append("artifact_not_a_finding_bundle")
+                              continue
+                          selection["analysis_revision"] = (bundle.get("snapshot") or {}).get("revision")
+                          selection["finding_count"] = len(bundle.get("findings") or [])
+                          own["selections"].append(selection)
+                      own["decision"] = "decided"
+                      if own["selections"]:
+                          # Located in the failed run itself. Binding it needs the
+                          # resolver's explicit subject binding (RES-SUBJECT-ATTEMPT,
+                          # #92), which RESOLVER_REF does not carry yet, so it is not
+                          # bound to this run's head and the event says so.
+                          own.update(status="located", reason="revision_unbound")
+                      else:
+                          own.update(status="unusable", reason=reasons[0])
+                      lookup.update(
+                          status="absent",
+                          reason=own["reason"],
+                          source="failed_run",
+                          analysis_run_id=int(run_id),
+                          analysis_run_attempt=int(attempt),
+                      )
+                      revisions = {s["analysis_revision"] for s in own["selections"]}
+                      if len(revisions) == 1:
+                          lookup["analysis_revision"] = revisions.pop()
+                      json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          json.dump(own, open("sdk/own-run.json", "w"), indent=2)
+          print(json.dumps(own, sort_keys=True))
+          PY
+          OWN_DECISION="$(python -c 'import json; print(json.load(open("sdk/own-run.json"))["decision"])')"
+          # 2. The repository's own L9 Analysis run for the same head.
+          if [ "${OWN_DECISION}" = "pr_lookup" ]; then
           if ! api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json; then
             echo '{"workflow_runs": null}' > sdk/analysis-runs.json
           fi
@@ -268,6 +392,18 @@ jobs:
           json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           PY
           fi
+          fi
+          # `no_analysis_run` claims neither source has a bundle. When the
+          # failed run's own lookup could not be completed, or a nightly job's
+          # bundle is missing or expired, that claim is not proven.
+          python - <<'PY'
+          import json
+          own = json.load(open("sdk/own-run.json"))
+          lookup = json.load(open("sdk/lookup.json"))
+          if lookup.get("reason") == "no_analysis_run" and own["status"] in ("unavailable", "none"):
+              lookup["reason"] = own["reason"]
+              json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
           if [ "$(lookup_status)" = "present" ] && ! l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
               --repository "${REPOSITORY}" \
               --output sdk-knowledge.json; then
