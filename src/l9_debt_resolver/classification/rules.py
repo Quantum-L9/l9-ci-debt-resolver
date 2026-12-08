@@ -54,8 +54,13 @@ RULES = (
         "compiler_error",
         "compilation",
         0.45,
+        # A compiler diagnostic code is a letter prefix plus digits on the
+        # same line as `error` (MSVC `error C2065`, C# `error CS0103`).
+        # `[ \t]` and the case-sensitive prefix keep a GitHub Actions input
+        # echo (`if-no-files-found: error`) from reaching the next line's
+        # timestamp year (`2026-12-04T...`).
         re.compile(
-            r"(?im)(?:\berror\s+[A-Z]?\d{3,5}\b|"
+            r"(?im)(?:\berror[ \t]+(?-i:[A-Z]{1,3}\d{3,5})\b|"
             r"\bfatal error:|"
             r"\bcompilation failed\b|"
             r"\bcould not compile\b)"
@@ -83,9 +88,24 @@ RULES = (
         "ruff_failure",
         "lint_failure",
         0.45,
+        # Ruff's documented output shapes only, case-sensitive so a hash
+        # token such as `sha256` is never read as a rule code:
+        #   concise, and full before 0.12: `path.py:8:19: F401 [*] message`
+        #   full since 0.12:               `F401 [*] message`
+        #                                  `  --> path.py:8:19`
+        #   summary:                       `Found 3 errors.`
+        #                                  `Found 3 errors (3 fixed, 0 remaining).`
+        # A GitHub Actions timestamp may prefix each line.
         re.compile(
-            r"(?im)(?:Found \d+ errors?\.?$|"
-            r"\b[A-Z]{1,4}\d{3,4}\b.+)"
+            r"(?m)(?:"
+            r"[^\s:]+\.(?:py|pyi|ipynb):\d+:\d+:[ \t]+[A-Z]{1,4}\d{1,4}\b"
+            r"|"
+            r"(?:^|[ \t])[A-Z]{1,4}\d{1,4}(?:[ \t]\[\*\])?[ \t]+\S[^\n]*\n"
+            r"(?:\S+Z)?[ \t]*-->[ \t]+[^\s:]+\.(?:py|pyi|ipynb):\d+:\d+"
+            r"|"
+            r"(?:^|[ \t])Found \d+ errors?"
+            r"(?: \(\d+ fixed, \d+ remaining\))?\.[ \t]*$"
+            r")"
         ),
     ),
     ClassificationRule(
