@@ -26,12 +26,17 @@ from l9_debt_resolver.acquisition.models import (
 from l9_debt_resolver.acquisition.redaction import (
     LogRedactor,
 )
+from l9_debt_resolver.acquisition.subject import (
+    SubjectBindingError,
+    SubjectDeclaration,
+    declared_subject,
+)
 from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 from l9_debt_resolver.contracts.models import CIRunEvidence
 
-from .parser import parse_failed_jobs, parse_run
+from .parser import parse_failed_jobs, parse_run, parse_run_attempt
 from .transport import GitHubTransport
 
 
@@ -84,38 +89,88 @@ class GitHubActionsProvider:
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> FailedRun:
+        """The run, described as of `run_attempt` when one is requested.
+
+        Without `run_attempt` this is the run document, which GitHub reports as
+        of its latest attempt (its `run_attempt` field says which). With one,
+        an earlier attempt is read from the attempt endpoint, because a re-run
+        can carry another head commit, status and conclusion. An attempt that
+        does not exist yet is refused, never replaced by the latest one.
+        """
         owner, name = _repository_parts(repository)
-        document, _ = await self._transport.get_json(
-            f"/repos/{quote(owner)}/{quote(name)}/actions/runs/{quote(run_id)}"
-        )
-        return parse_run(
+        base = f"/repos/{quote(owner)}/{quote(name)}/actions/runs/{quote(run_id)}"
+        document, _ = await self._transport.get_json(base)
+        run = parse_run(
             document,
             repository=repository,
         )
+        if run_attempt is None:
+            return run
+        _require_attempt(run_attempt)
+        latest = run.run_attempt
+        if latest is not None and run_attempt > latest:
+            raise RemoteResponseError(
+                f"run attempt {run_attempt} does not exist; the latest is {latest}"
+            )
+        if latest == run_attempt:
+            return run
+        attempt_document, _ = await self._transport.get_json(
+            f"{base}/attempts/{run_attempt}"
+        )
+        attempt = parse_run(
+            attempt_document,
+            repository=repository,
+        )
+        if attempt.run_id != run.run_id or attempt.run_attempt != run_attempt:
+            raise RemoteResponseError(
+                f"GitHub returned attempt {attempt.run_attempt} of run "
+                f"{attempt.run_id} for attempt {run_attempt} of run {run.run_id}"
+            )
+        return attempt
 
     async def retrieve_failed_jobs(
         self,
         *,
         repository: str,
         run_id: str,
+        run_attempt: int | None = None,
     ) -> tuple[FailedJob, ...]:
+        """Failed jobs of one attempt.
+
+        With `run_attempt` the attempt-scoped listing is used
+        (`/actions/runs/{run_id}/attempts/{n}/jobs`), so a later re-run cannot
+        replace the requested attempt's jobs. Without it every attempt's jobs
+        are listed (`filter=all`), never `filter=latest`, and a run whose jobs
+        span more than one attempt is refused: nothing here may pick an
+        attempt. `FailedLogAcquisitionService` always passes an attempt.
+        """
         owner, name = _repository_parts(repository)
+        if run_attempt is not None:
+            _require_attempt(run_attempt)
+            listing = (
+                f"/repos/{quote(owner)}/{quote(name)}"
+                f"/actions/runs/{quote(run_id)}/attempts/{run_attempt}/jobs?"
+            )
+        else:
+            listing = (
+                f"/repos/{quote(owner)}/{quote(name)}"
+                f"/actions/runs/{quote(run_id)}/jobs?filter=all&"
+            )
         jobs: list[FailedJob] = []
+        seen_attempts: set[int] = set()
         for page in range(
             1,
             self._config.limits.maximum_pages + 1,
         ):
             document, _ = await self._transport.get_json(
-                f"/repos/{quote(owner)}/{quote(name)}"
-                f"/actions/runs/{quote(run_id)}/jobs"
-                f"?filter=latest"
-                f"&per_page={self._config.limits.page_size}"
-                f"&page={page}"
+                f"{listing}per_page={self._config.limits.page_size}&page={page}"
             )
             page_jobs = parse_failed_jobs(
                 document,
                 run_id=run_id,
+                run_attempt=run_attempt,
             )
             jobs.extend(page_jobs)
             if len(jobs) > self._config.limits.maximum_jobs_per_run:
@@ -123,11 +178,22 @@ class GitHubActionsProvider:
             raw_jobs = document.get("jobs")
             if not isinstance(raw_jobs, list):
                 raise RemoteResponseError("GitHub jobs page is invalid")
+            seen_attempts.update(
+                attempt
+                for item in raw_jobs
+                if isinstance(item, dict)
+                and (attempt := parse_run_attempt(item.get("run_attempt"))) is not None
+            )
             if len(raw_jobs) < self._config.limits.page_size:
                 break
         else:
             raise PaginationLimitError(
                 "GitHub jobs pagination exceeded the configured page limit"
+            )
+        if run_attempt is None and len(seen_attempts) > 1:
+            raise RemoteResponseError(
+                f"run {run_id} has jobs of attempts {sorted(seen_attempts)}; "
+                "an attempt must be requested"
             )
         unique = {job.job_id: job for job in jobs}
         return tuple(
@@ -182,6 +248,10 @@ class GitHubActionsProvider:
             "raw_sha256": raw_sha256,
             "retrieved_at": retrieved_at,
         }
+        # The attempt joins the identities only when it is known, so evidence
+        # acquired without one keeps the identity it always had.
+        if job.run_attempt is not None:
+            retrieval_material["run_attempt"] = job.run_attempt
         retrieval_id = namespaced_identity(
             "retrieval_",
             retrieval_material,
@@ -217,13 +287,26 @@ class GitHubActionsProvider:
             limitations=limitations,
         )
         failed_command = job.failed_steps[0].name if job.failed_steps else None
-        evidence_material = {
+        evidence_material: dict[str, Any] = {
             "provider": "github_actions",
             "run_id": run_id,
             "job_id": job.job_id,
             "raw_sha256": raw_sha256,
             "completeness": assessment.state,
         }
+        artifact_provenance: dict[str, Any] = {
+            "source": ("github_actions_job_log"),
+            "retrieval_id": retrieval_id,
+            "retrieved_at": retrieved_at,
+        }
+        if job.run_attempt is not None:
+            evidence_material["run_attempt"] = job.run_attempt
+            artifact_provenance["run_attempt"] = job.run_attempt
+        subject, subject_limitation = _declared_subject(redaction.text)
+        if subject is not None:
+            artifact_provenance["subject"] = subject.as_dict()
+        if subject_limitation is not None:
+            limitations = tuple(sorted({*limitations, subject_limitation}))
         evidence = CIRunEvidence(
             evidence_id=namespaced_identity(
                 "evidence_",
@@ -239,11 +322,7 @@ class GitHubActionsProvider:
             log_size_bytes=len(raw),
             log_completeness=assessment.state,
             authority_class="RUNTIME_LOG",
-            artifact_provenance={
-                "source": ("github_actions_job_log"),
-                "retrieval_id": retrieval_id,
-                "retrieved_at": retrieved_at,
-            },
+            artifact_provenance=artifact_provenance,
             observed_at=retrieved_at,
             limitations=limitations,
         )
@@ -252,6 +331,27 @@ class GitHubActionsProvider:
             provenance=provenance,
             redacted_text=redaction.text,
         )
+
+
+def _require_attempt(run_attempt: int) -> None:
+    if isinstance(run_attempt, bool) or not isinstance(run_attempt, int):
+        raise ValueError("run_attempt must be an integer")
+    if run_attempt < 1:
+        raise ValueError("run_attempt must be positive")
+
+
+def _declared_subject(
+    redacted_log: str,
+) -> tuple[SubjectDeclaration | None, str | None]:
+    """The analysed subject the log declares, for the evidence provenance.
+
+    Ambiguity is recorded, not raised: acquisition reports what the log holds,
+    and correlation refuses an ambiguous subject when it is asked to bind one.
+    """
+    try:
+        return declared_subject(redacted_log), None
+    except SubjectBindingError as error:
+        return None, f"analysed subject not recorded: {error.reason}"
 
 
 def _repository_parts(
