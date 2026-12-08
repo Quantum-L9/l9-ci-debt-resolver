@@ -65,7 +65,7 @@ class RepositoryCorrelationService:
                 "the SDK knowledge does not describe the subject the failed log "
                 f"declares ({error})",
             ) from error
-        absent = _is_declared_absence(snapshot)
+        absent = _supplies_no_knowledge(self._SDK)
         declared_snapshot = target.subject.snapshot_id if target.subject else None
         # An explicit absence of SDK evidence (`--no-sdk-evidence`) supplies
         # no knowledge, so there is no snapshot to hold to the declared one.
@@ -170,22 +170,15 @@ class RepositoryCorrelationService:
         )
 
 
-#: The marks of `cli.AbsentSDKKnowledge`, the explicit absence of SDK evidence
-#: that `build-feedback-event --no-sdk-evidence <reason>` supplies. Both are set
-#: only there (`cli.py` `AbsentSDKKnowledge.open_repository_snapshot`): the
-#: snapshot id namespace and the absence limitation the event inherits.
-_ABSENT_SNAPSHOT_PREFIX = "snapshot_absent_"
-_ABSENT_LIMITATION_PREFIX = "no SDK evidence: "
+def _supplies_no_knowledge(provider: object) -> bool:
+    """Whether the provider is the explicit absence of SDK evidence.
 
+    Recognised by what supplied it -- `cli.AbsentSDKKnowledge`, built only by
+    `build-feedback-event --no-sdk-evidence <reason>` -- never by snapshot
+    strings: a supplied knowledge document carries its producer's snapshot id
+    and limitations, and must still be held to the evaluated subject (FW-D7).
+    Imported here because `cli` imports this module.
+    """
+    from l9_debt_resolver.cli import AbsentSDKKnowledge
 
-def _is_declared_absence(snapshot: object) -> bool:
-    snapshot_id = getattr(snapshot, "snapshot_id", "")
-    limitations = getattr(snapshot, "limitations", ())
-    return (
-        isinstance(snapshot_id, str)
-        and snapshot_id.startswith(_ABSENT_SNAPSHOT_PREFIX)
-        and any(
-            isinstance(item, str) and item.startswith(_ABSENT_LIMITATION_PREFIX)
-            for item in limitations
-        )
-    )
+    return isinstance(provider, AbsentSDKKnowledge)

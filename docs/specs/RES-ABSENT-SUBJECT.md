@@ -38,7 +38,10 @@ RES-REF-ADVANCE found it while advancing `RESOLVER_REF` to a resolver that carri
 
 ## Change (`src/l9_debt_resolver/correlation/service.py`)
 
-- **Absence detection.** `_is_declared_absence(snapshot)` recognises the explicit absence by the two marks only `cli.AbsentSDKKnowledge` sets: snapshot id prefix `snapshot_absent_` and a `no SDK evidence: <reason>` limitation.
+- **Absence detection.** `_supplies_no_knowledge(provider)` recognises the explicit absence by what supplied it: `cli.AbsentSDKKnowledge`, which only `build-feedback-event --no-sdk-evidence <reason>` builds. It never looks at snapshot strings.
+  - The first version (`b125c34c`) matched the two string marks `snapshot_absent_` and `no SDK evidence:`.
+  - The auditor showed that a supplied knowledge document can carry both from its producer, and then skips the declared snapshot-id check (`test_audit_supplied_knowledge_with_absence_marks_still_raises`, `9b7fc059`). That weakened FW-D7.
+  - Detecting by provider type closes the gap: such a document is held to the subject and raises.
 - **What changes for an absence.**
   - The declared snapshot-id check is skipped.
   - No "sdk evidence bound to the scanned subject" limitation is added, because nothing was bound.
@@ -55,7 +58,7 @@ RES-REF-ADVANCE found it while advancing `RESOLVER_REF` to a resolver that carri
 | 3. Knowledge mismatching the subject still raises | `::test_knowledge_mismatching_the_subject_still_raises`, `::test_a_declared_snapshot_other_than_the_knowledge_still_raises` | pass | pass |
 | 4. Same-repository absence unchanged | `TestSameRepositoryAbsenceUnchanged::test_an_absence_without_a_subject_is_unchanged`, `::test_the_absence_is_opened_at_the_host_when_no_subject_is_bound` | pass | pass |
 
-**At `e6956bfc`:** 3 failed and 5 passed. **On this branch:** 8 passed.
+**At `e6956bfc`:** 3 failed and 5 passed. **On this branch:** 8 passed, plus the auditor's test, which passes with detection by provider type.
 
 **Affected groups:** acquisition, providers, sdk, correlation, activation, feedback, architecture, contracts, classification and runtime, 438 passed. `ruff check`, `ruff format --check` and `mypy src` are clean. The full suite was not run locally (the gate refuses it), so CI runs it.
 
