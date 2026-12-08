@@ -1,0 +1,25 @@
+2026-12-04T08:51:36.7678804Z install-semgrep: semgrep 1.186.0 installed from locks/semgrep-1.186.0.txt (sha256:9859707cb487949d594086ff37fa9e60a5c3c9cd7dc31cf57a9de1f11a357f8f)
+2026-12-04T08:51:58.5899255Z ##[group]Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+2026-12-04T08:51:58.5899534Z with:
+2026-12-04T08:51:58.5899804Z   name: l9-semgrep-nightly-quantum-l9-cognitive-engine-graphs-47301120016-1
+2026-12-04T08:51:58.5900402Z   path: artifacts/raw/semgrep/nightly-quantum-l9-cognitive-engine-graphs/
+artifacts/l9/nightly-quantum-l9-cognitive-engine-graphs/
+artifacts/metadata/nightly-quantum-l9-cognitive-engine-graphs/
+
+2026-12-04T08:51:58.5900911Z   if-no-files-found: error
+2026-12-04T08:51:58.5901089Z   retention-days: 14
+2026-12-04T08:51:58.5901274Z   compression-level: 6
+2026-12-04T08:51:58.5901440Z   overwrite: false
+2026-12-04T08:51:59.2469242Z SHA256 digest of uploaded artifact zip is 049a4f2b297c9932ca779b75be9ca18c32d67ff2394515f8449496ea92435267
+2026-12-04T08:53:41.2572163Z ##[group]Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+2026-12-04T08:53:41.2572602Z with:
+2026-12-04T08:53:41.2572805Z   name: bandit-quantum-l9-cognitive-engine-graphs
+2026-12-04T08:53:41.2573049Z   path: [REDACTED:UNIX_PATH]
+2026-12-04T08:53:41.2573263Z   if-no-files-found: error
+2026-12-04T08:53:41.2573450Z   retention-days: 30
+2026-12-04T08:53:41.2573621Z   compression-level: 6
+2026-12-04T08:53:41.2573802Z   overwrite: false
+2026-12-04T08:54:57.1206660Z pip-audit: executed, 80 packages, 0 known vulnerabilities
+2026-12-04T08:54:57.1210982Z {"repository": "Quantum-L9/Cognitive.Engine.Graphs", "issue": 642, "new": [1197, 1198, 1199, 1200, 1201], "fixed": [], "open": [1083, 1084, 1085, 1086, 1090, 1092, 1093, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1167, 1168, 1193, 1194, 1195, 1196, 1197, 1198, 1199, 1200, 1201], "accepted": [1083, 1084, 1085, 1086, 1090, 1092, 1093, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1167, 1168, 1193, 1194, 1195, 1196], "accepted_categories": {"actionlint": [], "codeql-actions": [1083, 1084, 1085, 1086, 1090, 1092, 1093, 1193, 1194, 1195, 1196], "codeql-python": [1104, 1105], "consumer-quantum-l9.cognitive.engine.graphs": [], "gitleaks": [1106, 1107, 1108, 1109, 1110, 1111, 1112], "no-bytecode": [], "python": [1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1167, 1168], "sha-pins": []}, "categories": {"actionlint": {"open": [], "previous": 0, "rose": false}, "codeql-actions": {"open": [1083, 1084, 1085, 1086, 1090, 1092, 1093, 1193, 1194, 1195, 1196, 1197], "previous": 11, "rose": true}, "codeql-python": {"open": [1104, 1105], "previous": 2, "rose": false}, "consumer-quantum-l9.cognitive.engine.graphs": {"open": [], "previous": 0, "rose": false}, "gitleaks": {"open": [1106, 1107, 1108, 1109, 1110, 1111, 1112], "previous": 7, "rose": false}, "no-bytecode": {"open": [], "previous": 0, "rose": false}, "python": {"open": [1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1167, 1168, 1198, 1199, 1200, 1201], "previous": 36, "rose": true}, "sha-pins": {"open": [], "previous": 0, "rose": false}}, "baseline": [], "waived": {}, "advisory": [1039, 1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048, 1049, 1050, 1051, 1052, 1053, 1054, 1055, 1056, 1057, 1058, 1059, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068, 1069, 1070, 1071, 1072, 1073, 1074, 1075, 1180, 1181, 1182, 1183, 1184, 1185, 1186, 1187, 1188], "previous_open": 56, "rose": true, "ratchet": "fail", "dependencies": {"status": "executed", "reason": "", "packages": 80, "lock": "uv.lock", "previous_open": 0, "waived": {}, "new": [], "fixed": [], "open": [], "accepted": [], "rose": false, "ratchet": "pass"}}
+2026-12-04T08:54:57.1215990Z ##[error]ratchet failed: a tool's open count rose, or the dependency audit is incomplete, and the central finding-waiver ledger does not cover it (issue #642)
+2026-12-04T08:54:57.1373537Z ##[error]Process completed with exit code 1.
