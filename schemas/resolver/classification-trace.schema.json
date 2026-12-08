@@ -44,6 +44,7 @@
         "generated_file_drift",
         "security_failure",
         "infrastructure",
+        "code_scanning_ratchet",
         "unsupported"
       ]
     },

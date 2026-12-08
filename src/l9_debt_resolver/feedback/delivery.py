@@ -8,6 +8,11 @@ from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 
+from .emission import (
+    DEFAULT_EMISSION_POLICY,
+    FeedbackEmissionPolicy,
+    enforce_emission_policy,
+)
 from .errors import (
     PermanentDeliveryError,
     RetryableDeliveryError,
@@ -42,7 +47,9 @@ class FeedbackDeliveryService:
         maximum_attempts: int = 5,
         initial_delay_seconds: float = 1.0,
         maximum_delay_seconds: float = 30.0,
+        emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
     ) -> None:
+        self._emission_policy = emission_policy
         self._outbox = outbox
         self._transport = transport
         self._maximum_attempts = maximum_attempts
@@ -54,6 +61,7 @@ class FeedbackDeliveryService:
         event: FeedbackEvent,
     ) -> DeliveryReceipt:
         validate_feedback_event(event.as_dict())
+        enforce_emission_policy(event.as_dict(), self._emission_policy)
         record = self._outbox.enqueue(
             event,
             now=utc_now(),
@@ -74,6 +82,9 @@ class FeedbackDeliveryService:
         self,
         record: OutboxRecord,
     ) -> DeliveryReceipt:
+        # Refuse before any state change: a disabled field never reaches the
+        # transport, and the record is left as it was.
+        enforce_emission_policy(record.event.as_dict(), self._emission_policy)
         current = record
         while current.attempt_count < self._maximum_attempts:
             attempt_number = current.attempt_count + 1
