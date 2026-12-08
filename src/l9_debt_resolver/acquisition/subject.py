@@ -33,10 +33,29 @@ It comes from evidence the run carries, never from a caller flag alone:
   --repository`, which is a caller flag. That name is accepted for a subject
   only when the log names the same repository.
 
-Correlation binds the knowledge to the subject only when both agree. If the
-knowledge names a repository other than the host and the log declares nothing,
-the knowledge is refused with `subject_evidence_missing`. It is never bound to
-the host commit by default.
+Two identities stay distinct (operator decision FW-D7):
+
+* *Execution provenance*: the run's repository, run id, attempt, job id,
+  workflow path and workflow revision. These come from REST, and the
+  evidence bundle's `repository` and `revision` keep them.
+* *Evaluated subject*: what was scanned. It is an explicit binding that
+  acquisition records in `evidence.artifact_provenance.subject`, with each
+  field's source.
+
+Correlation binds the knowledge to the subject only through that explicit
+record, and only when the knowledge, the record and the log all agree. The SDK
+snapshot must equal the evaluated subject; any mismatch still raises
+`SnapshotMismatchError`. Knowledge for another repository with no explicit
+subject binding is refused with `subject_evidence_missing`. It is never bound
+to the host commit by default.
+
+Why the log and not a structured field: Core's Analyze receipt
+(`l9.core-analyze-receipt/v3`, l9-ci-core `2ec62578`) is uploaded by org-ci's
+Analyze job only; `nightly-sink.yml` uploads none, and run 47301120016 has no
+`l9-core-analyze-receipt-*` artifact. Its `repository` is the GitHub context,
+i.e. the host, so it cannot name a central job's subject either. The SDK
+finding bundle carries `snapshot.revision` and `snapshot.snapshot_id` but no
+repository.
 """
 
 from __future__ import annotations
@@ -44,6 +63,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from l9_debt_resolver.sdk.errors import SnapshotMismatchError
 
@@ -56,6 +76,7 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 
 SUBJECT_SOURCE = "sdk_invocation_log"
+_LOG_SOURCE = "log:'Executing SDK command:' {}"
 
 #: Named refusal reasons. They travel in `SubjectBindingError.reason`.
 SUBJECT_EVIDENCE_MISSING = "subject_evidence_missing"
@@ -84,13 +105,71 @@ class SubjectDeclaration:
     revision: str
     snapshot_id: str | None
 
-    def as_dict(self) -> dict[str, str | None]:
+    def as_dict(self) -> dict[str, Any]:
+        """The explicit subject binding acquisition records beside the execution.
+
+        `sources` names where each field came from. No producer-owned
+        structured field carries a central job's subject repository (see the
+        module docstring), so all three come from the SDK invocation the
+        failed log records.
+        """
         return {
+            "binding": "explicit",
             "source": SUBJECT_SOURCE,
             "repository": self.repository,
             "revision": self.revision,
             "snapshot_id": self.snapshot_id,
+            "sources": {
+                "repository": _LOG_SOURCE.format("--repository"),
+                "revision": _LOG_SOURCE.format("--revision"),
+                "snapshot_id": (
+                    _LOG_SOURCE.format("--snapshot-id")
+                    if self.snapshot_id is not None
+                    else None
+                ),
+            },
         }
+
+
+@dataclass(frozen=True)
+class ExecutionIdentity:
+    """Where and as what the failed job ran: the execution provenance.
+
+    Never replaced by the subject. The evidence bundle's own `repository` and
+    `revision` stay this identity's repository and workflow revision.
+    """
+
+    repository: str
+    run_id: str
+    run_attempt: int
+    job_id: str
+    workflow_path: str | None
+    workflow_revision: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "repository": self.repository,
+            "run_id": self.run_id,
+            "run_attempt": self.run_attempt,
+            "job_id": self.job_id,
+            "workflow_path": self.workflow_path,
+            "workflow_revision": self.workflow_revision,
+            "sources": dict(EXECUTION_SOURCES),
+        }
+
+
+#: Where each execution field comes from: GitHub's REST documents, which the
+#: provider reads at the pinned attempt. Core's Analyze receipt
+#: (`l9.core-analyze-receipt/v3`, l9-ci-core `2ec62578`) carries the same
+#: fields for org-ci Analyze jobs only; the nightly sink uploads none.
+EXECUTION_SOURCES = {
+    "repository": "rest:actions/runs/{run_id} repository (request path)",
+    "run_id": "rest:actions/runs/{run_id} id",
+    "run_attempt": "rest:actions/runs/{run_id}[/attempts/{n}] run_attempt",
+    "job_id": "rest:actions/runs/{run_id}/attempts/{n}/jobs id",
+    "workflow_path": "rest:actions/runs/{run_id} path",
+    "workflow_revision": "rest:actions/runs/{run_id}[/attempts/{n}] head_sha",
+}
 
 
 @dataclass(frozen=True)
@@ -182,37 +261,40 @@ def correlation_target(
 ) -> CorrelationTarget:
     """The repository and commit correlation must open the SDK knowledge at.
 
-    * The log declares a subject in another repository: the target is that
-      subject.
-    * The log declares a subject in the host repository, or declares nothing:
-      the target is the host. The host case is deliberately unchanged, because
-      a pull-request analysis of the same repository at a merge commit is bound
-      by the merge-commit rule instead (`cli.MergeCommitBoundSDKKnowledge`).
+    Only an explicit binding moves the target off the host: the subject record
+    acquisition wrote into `evidence.artifact_provenance.subject`. Correlation
+    never infers a subject on its own, even when the log declares one.
 
-    `recorded_subject` is the subject acquisition wrote into the evidence
-    provenance. When it is present it must agree with the log.
+    * An explicit subject in another repository: the target is that subject.
+    * No record, or a record in the host repository: the target is the host.
+      A pull-request analysis of the same repository at a merge commit is
+      bound by the merge-commit rule instead (`cli.MergeCommitBoundSDKKnowledge`).
+
+    The record must still be what the log declares, so a hand-edited record
+    cannot bind knowledge the run never produced.
     """
-    subject = declared_subject(redacted_log)
-    if recorded_subject is not None:
-        recorded = subject.as_dict() if subject is not None else None
-        if recorded_subject != recorded:
-            raise SubjectBindingError(
-                SUBJECT_PROVENANCE_CONFLICT,
-                "the subject recorded in the evidence provenance does not match "
-                "the subject the failed log declares",
-            )
-    if subject is None or subject.repository == host_repository:
-        return CorrelationTarget(
-            repository=host_repository,
-            revision=host_revision,
-            subject=None,
-            host_repository=host_repository,
-            host_revision=host_revision,
+    host = CorrelationTarget(
+        repository=host_repository,
+        revision=host_revision,
+        subject=None,
+        host_repository=host_repository,
+        host_revision=host_revision,
+    )
+    if recorded_subject is None:
+        return host
+    declared = declared_subject(redacted_log)
+    if declared is None or recorded_subject != declared.as_dict():
+        raise SubjectBindingError(
+            SUBJECT_PROVENANCE_CONFLICT,
+            "the subject recorded in the evidence provenance does not match "
+            "the subject the failed log declares",
         )
+    if declared.repository == host_repository:
+        return host
     return CorrelationTarget(
-        repository=subject.repository,
-        revision=subject.revision,
-        subject=subject,
+        repository=declared.repository,
+        revision=declared.revision,
+        subject=declared,
         host_repository=host_repository,
         host_revision=host_revision,
     )

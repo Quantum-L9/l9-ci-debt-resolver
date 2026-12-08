@@ -44,6 +44,12 @@ def parse_run(
         raise RemoteResponseError("GitHub run conclusion is invalid")
     workflow_id = document.get("workflow_id")
     run_attempt = parse_run_attempt(document.get("run_attempt"))
+    # The run names its own repository; a document for another repository
+    # than the one requested is never described as the requested one.
+    owner = document.get("repository")
+    full_name = owner.get("full_name") if isinstance(owner, dict) else None
+    if isinstance(full_name, str) and full_name.lower() != repository.lower():
+        raise RemoteResponseError("GitHub run belongs to another repository")
     return FailedRun(
         provider="github_actions",
         repository=repository,
@@ -56,6 +62,7 @@ def parse_run(
         created_at=_optional_string(document.get("created_at")),
         updated_at=_optional_string(document.get("updated_at")),
         run_attempt=run_attempt,
+        workflow_path=_optional_string(document.get("path")),
     )
 
 

@@ -17,6 +17,7 @@ from .models import (
     FailedJob,
     FailedRun,
 )
+from .subject import ExecutionIdentity
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,12 @@ class FailedLogAcquisitionService:
                     ),
                 )
             )
+        # The execution provenance is bound explicitly on every evidence item,
+        # beside (never in place of) any subject the log declares.
+        pairs = [
+            (job, _with_execution(acquired, run=run, job=job, attempt=attempt))
+            for job, acquired in pairs
+        ]
         acquired: list[AcquiredLog] = [item for _, item in pairs]
         evidence = tuple(
             sorted(
@@ -266,3 +273,28 @@ class FailedLogAcquisitionService:
             ),
             projection=projection,
         )
+
+
+def _with_execution(
+    acquired: AcquiredLog,
+    *,
+    run: FailedRun,
+    job: FailedJob,
+    attempt: int,
+) -> AcquiredLog:
+    execution = ExecutionIdentity(
+        repository=run.repository,
+        run_id=run.run_id,
+        run_attempt=attempt,
+        job_id=job.job_id,
+        workflow_path=run.workflow_path,
+        workflow_revision=run.head_sha,
+    )
+    provenance = {
+        **acquired.evidence.artifact_provenance,
+        "execution": execution.as_dict(),
+    }
+    return replace(
+        acquired,
+        evidence=replace(acquired.evidence, artifact_provenance=provenance),
+    )

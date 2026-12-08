@@ -200,12 +200,19 @@ class TestSubjectProvenance:
         )
         provenance = acquired.evidence.artifact_provenance
         assert provenance["run_attempt"] == 1
-        assert provenance["subject"] == {
-            "source": "sdk_invocation_log",
-            "repository": "Quantum-L9/Cognitive.Engine.Graphs",
-            "revision": "7e7911e76e139d6c35d4d5e15c6190502327a753",
-            "snapshot_id": "7e7911e76e139d6c35d4d5e15c6190502327a753",
-        }
+        subject = provenance["subject"]
+        assert subject["binding"] == "explicit"
+        assert subject["source"] == "sdk_invocation_log"
+        assert subject["repository"] == "Quantum-L9/Cognitive.Engine.Graphs"
+        assert subject["revision"] == "7e7911e76e139d6c35d4d5e15c6190502327a753"
+        assert subject["snapshot_id"] == "7e7911e76e139d6c35d4d5e15c6190502327a753"
+        # Every field names its source: here the SDK invocation log line,
+        # because no producer-owned structured field carries it for this job.
+        assert set(subject["sources"]) == {"repository", "revision", "snapshot_id"}
+        assert all(
+            value.startswith("log:'Executing SDK command:'")
+            for value in subject["sources"].values()
+        )
         SchemaValidator(schema_root() / "ci-run-evidence.schema.json").validate(
             acquired.evidence.as_dict()
         )

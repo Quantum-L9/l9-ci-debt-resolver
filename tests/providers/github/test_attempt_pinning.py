@@ -46,6 +46,8 @@ def _run(attempt: int, head: str) -> dict[str, Any]:
         "head_sha": head,
         "event": "push",
         "workflow_id": 10,
+        "path": ".github/workflows/nightly-sink.yml",
+        "repository": {"full_name": REPOSITORY},
         "run_attempt": attempt,
         "created_at": "2026-12-04T08:50:57Z",
         "updated_at": "2026-12-04T09:02:27Z",
@@ -81,7 +83,8 @@ class RoutedTransport:
 
     async def get_json(self, path: str) -> tuple[dict[str, Any], HTTPResponse]:
         self.json_calls.append(path)
-        key = path.split("?")[0] + ("?latest" if "filter=latest" in path else "")
+        key = path.split("?")[0] + ("?all" if "filter=all" in path else "")
+        assert "filter=latest" not in path, "filter=latest is never requested"
         if key not in self.routes:
             raise AssertionError(f"unexpected request {path}")
         return self.routes[key], HTTPResponse(status=200, headers={}, body=b"{}")
@@ -107,7 +110,9 @@ def _two_attempts() -> RoutedTransport:
             f"{BASE}/attempts/2": _run(2, HEAD_2),
             f"{BASE}/attempts/1/jobs": _jobs(1, 11, 12),
             f"{BASE}/attempts/2/jobs": _jobs(2, 21),
-            f"{BASE}/jobs?latest": _jobs(2, 21),
+            f"{BASE}/jobs?all": {
+                "jobs": _jobs(1, 11, 12)["jobs"] + _jobs(2, 21)["jobs"]
+            },
         }
     )
 
@@ -144,6 +149,36 @@ class TestRequestedAttempt:
         for bundle in outcome.projection.bundles:
             assert bundle["revision"] == HEAD_1
             assert bundle["evidence"]["artifact_provenance"]["run_attempt"] == 1
+
+    @pytest.mark.asyncio
+    async def test_the_execution_identity_is_bound_explicitly(self) -> None:
+        """FW-D7: repository, run, attempt, job, workflow path and revision."""
+        outcome = await _service(_two_attempts()).acquire_with_bundles(
+            repository=REPOSITORY, run_id=RUN, run_attempt=1
+        )
+        for bundle in outcome.projection.bundles:
+            execution = bundle["evidence"]["artifact_provenance"]["execution"]
+            assert {key: execution[key] for key in execution if key != "sources"} == {
+                "repository": REPOSITORY,
+                "run_id": RUN,
+                "run_attempt": 1,
+                "job_id": bundle["evidence"]["job_id"],
+                "workflow_path": ".github/workflows/nightly-sink.yml",
+                "workflow_revision": HEAD_1,
+            }
+            assert set(execution["sources"]) == set(execution) - {"sources"}
+            # The bundle keeps the execution identity as its own.
+            assert (bundle["repository"], bundle["revision"]) == (REPOSITORY, HEAD_1)
+
+    @pytest.mark.asyncio
+    async def test_a_run_document_for_another_repository_is_refused(self) -> None:
+        transport = _two_attempts()
+        transport.routes[BASE] = {
+            **_run(2, HEAD_2),
+            "repository": {"full_name": "Quantum-L9/other"},
+        }
+        with pytest.raises(RemoteResponseError, match="another repository"):
+            await _service(transport).acquire(repository=REPOSITORY, run_id=RUN)
 
     @pytest.mark.asyncio
     async def test_the_recorded_attempt_survives_the_published_schemas(self) -> None:
@@ -234,6 +269,14 @@ class TestForeignAttempts:
             await _service(transport).acquire(
                 repository=REPOSITORY, run_id=RUN, run_attempt=1
             )
+
+    @pytest.mark.asyncio
+    async def test_an_unpinned_listing_spanning_attempts_is_refused(self) -> None:
+        """No `filter=latest`: without an attempt nothing picks one."""
+        provider = GitHubActionsProvider(token="token")
+        provider._transport = _two_attempts()  # type: ignore[assignment]
+        with pytest.raises(RemoteResponseError, match="an attempt must be requested"):
+            await provider.retrieve_failed_jobs(repository=REPOSITORY, run_id=RUN)
 
     def test_a_successful_job_of_another_attempt_is_refused_too(self) -> None:
         document = _jobs(1, 11)

@@ -32,12 +32,14 @@ import pytest
 
 from l9_debt_resolver.acquisition.models import FailedJob, FailedStep
 from l9_debt_resolver.acquisition.subject import (
+    EXECUTION_SOURCES,
     SUBJECT_AMBIGUOUS,
     SUBJECT_EVIDENCE_MISSING,
     SUBJECT_KNOWLEDGE_MISMATCH,
     SUBJECT_PROVENANCE_CONFLICT,
     SubjectBindingError,
     correlation_target,
+    declared_subject,
     declared_subjects,
 )
 from l9_debt_resolver.contracts.models import CIRunEvidence
@@ -59,6 +61,28 @@ SUBJECT = "Quantum-L9/Cognitive.Engine.Graphs"
 SUBJECT_SHA = "7e7911e76e139d6c35d4d5e15c6190502327a753"
 RUN_ID = "47301120016"
 JOB_ID = "144932703045"
+
+
+def _provenance(log: str = JOB_LOG) -> dict[str, Any]:
+    """The provenance acquisition writes: execution identity plus explicit subject."""
+    subject = declared_subject(log)
+    assert subject is not None
+    return {
+        "source": "github_actions_job_log",
+        "retrieval_id": "retrieval_" + "b" * 64,
+        "retrieved_at": "2026-12-08T14:04:00Z",
+        "run_attempt": 1,
+        "execution": {
+            "repository": HOST,
+            "run_id": RUN_ID,
+            "run_attempt": 1,
+            "job_id": JOB_ID,
+            "workflow_path": ".github/workflows/nightly-sink.yml",
+            "workflow_revision": HOST_SHA,
+            "sources": dict(EXECUTION_SOURCES),
+        },
+        "subject": subject.as_dict(),
+    }
 
 
 def _bundle(log: str, provenance: dict[str, Any] | None = None) -> EvidenceBundle:
@@ -143,7 +167,10 @@ class TestRealRunShape:
 
     def test_a_central_run_correlates_with_the_bundle_it_produced(self) -> None:
         """Known-bad at 77552d38 (SnapshotMismatchError); known-good after."""
-        correlation = _correlate(_bundle(JOB_LOG), _knowledge())
+        bundle = _bundle(JOB_LOG, _provenance())
+        correlation = _correlate(bundle, _knowledge())
+        # The execution identity is kept, not replaced by the subject.
+        assert (bundle.repository, bundle.revision) == (HOST, HOST_SHA)
 
         assert correlation.repository_snapshot_id == SUBJECT_SHA
         bindings = [
@@ -160,7 +187,10 @@ class TestRealRunShape:
 
     def test_the_host_commit_is_never_what_the_knowledge_is_opened_at(self) -> None:
         target = correlation_target(
-            host_repository=HOST, host_revision=HOST_SHA, redacted_log=JOB_LOG
+            host_repository=HOST,
+            host_revision=HOST_SHA,
+            redacted_log=JOB_LOG,
+            recorded_subject=_provenance()["subject"],
         )
         assert (target.repository, target.revision) == (SUBJECT, SUBJECT_SHA)
         assert (target.host_repository, target.host_revision) == (HOST, HOST_SHA)
@@ -174,6 +204,27 @@ class TestRefusals:
         assert raised.value.reason == SUBJECT_EVIDENCE_MISSING
         # Still a snapshot mismatch for every caller that refuses one.
         assert isinstance(raised.value, SnapshotMismatchError)
+
+    def test_a_log_declaration_without_the_explicit_binding_is_refused(
+        self,
+    ) -> None:
+        """FW-D7: host may differ from subject only through an explicit binding.
+
+        The log declares CEG, but the evidence carries no recorded subject (as
+        evidence acquired before this change does). Correlation does not infer
+        one: the knowledge is refused, and the host commit is never bound.
+        """
+        with pytest.raises(SubjectBindingError) as raised:
+            _correlate(_bundle(JOB_LOG), _knowledge())
+        assert raised.value.reason == SUBJECT_EVIDENCE_MISSING
+
+    def test_a_snapshot_subject_mismatch_still_raises_snapshot_mismatch(
+        self,
+    ) -> None:
+        # Not weakened: every subject refusal is a SnapshotMismatchError.
+        log = JOB_LOG.replace(SUBJECT_SHA, "f" * 40)
+        with pytest.raises(SnapshotMismatchError):
+            _correlate(_bundle(log, _provenance(log)), _knowledge())
 
     def test_without_evidence_the_target_stays_the_host(self) -> None:
         target = correlation_target(
@@ -196,13 +247,15 @@ class TestRefusals:
         self,
     ) -> None:
         with pytest.raises(SubjectBindingError) as raised:
-            _correlate(_bundle(JOB_LOG), _knowledge("Quantum-L9/another"))
+            _correlate(
+                _bundle(JOB_LOG, _provenance()), _knowledge("Quantum-L9/another")
+            )
         assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
 
     def test_knowledge_at_another_revision_than_declared_is_refused(self) -> None:
         log = JOB_LOG.replace(SUBJECT_SHA, "f" * 40)
         with pytest.raises(SubjectBindingError) as raised:
-            _correlate(_bundle(log), _knowledge())
+            _correlate(_bundle(log, _provenance(log)), _knowledge())
         assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
 
     def test_a_declared_snapshot_other_than_the_knowledge_is_refused(self) -> None:
@@ -210,7 +263,7 @@ class TestRefusals:
             f"--snapshot-id {SUBJECT_SHA}", "--snapshot-id snapshot_other"
         )
         with pytest.raises(SubjectBindingError) as raised:
-            _correlate(_bundle(log), _knowledge())
+            _correlate(_bundle(log, _provenance(log)), _knowledge())
         assert raised.value.reason == SUBJECT_KNOWLEDGE_MISMATCH
 
     def test_two_declared_subjects_are_ambiguous(self) -> None:
@@ -219,20 +272,14 @@ class TestRefusals:
             "semgrep run --repository Quantum-L9/another --revision " + "c" * 40
         )
         with pytest.raises(SubjectBindingError) as raised:
-            _correlate(_bundle(JOB_LOG + second + "\n"), _knowledge())
+            _correlate(_bundle(JOB_LOG + second + "\n", _provenance()), _knowledge())
         assert raised.value.reason == SUBJECT_AMBIGUOUS
 
     def test_provenance_disagreeing_with_the_log_is_refused(self) -> None:
-        provenance = {
-            "source": "github_actions_job_log",
-            "retrieval_id": "retrieval_" + "b" * 64,
-            "retrieved_at": "2026-12-08T14:04:00Z",
-            "subject": {
-                "source": "sdk_invocation_log",
-                "repository": "Quantum-L9/another",
-                "revision": SUBJECT_SHA,
-                "snapshot_id": SUBJECT_SHA,
-            },
+        provenance = _provenance()
+        provenance["subject"] = {
+            **provenance["subject"],
+            "repository": "Quantum-L9/another",
         }
         with pytest.raises(SubjectBindingError) as raised:
             _correlate(_bundle(JOB_LOG, provenance), _knowledge())

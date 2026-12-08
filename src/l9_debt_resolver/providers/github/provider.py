@@ -36,7 +36,7 @@ from l9_debt_resolver.contracts.canonical import (
 )
 from l9_debt_resolver.contracts.models import CIRunEvidence
 
-from .parser import parse_failed_jobs, parse_run
+from .parser import parse_failed_jobs, parse_run, parse_run_attempt
 from .transport import GitHubTransport
 
 
@@ -141,9 +141,10 @@ class GitHubActionsProvider:
 
         With `run_attempt` the attempt-scoped listing is used
         (`/actions/runs/{run_id}/attempts/{n}/jobs`), so a later re-run cannot
-        replace the requested attempt's jobs. Without it the listing is
-        `filter=latest`, the jobs of whichever attempt is newest when the call
-        is made. `FailedLogAcquisitionService` always passes an attempt.
+        replace the requested attempt's jobs. Without it every attempt's jobs
+        are listed (`filter=all`), never `filter=latest`, and a run whose jobs
+        span more than one attempt is refused: nothing here may pick an
+        attempt. `FailedLogAcquisitionService` always passes an attempt.
         """
         owner, name = _repository_parts(repository)
         if run_attempt is not None:
@@ -155,9 +156,10 @@ class GitHubActionsProvider:
         else:
             listing = (
                 f"/repos/{quote(owner)}/{quote(name)}"
-                f"/actions/runs/{quote(run_id)}/jobs?filter=latest&"
+                f"/actions/runs/{quote(run_id)}/jobs?filter=all&"
             )
         jobs: list[FailedJob] = []
+        seen_attempts: set[int] = set()
         for page in range(
             1,
             self._config.limits.maximum_pages + 1,
@@ -176,11 +178,22 @@ class GitHubActionsProvider:
             raw_jobs = document.get("jobs")
             if not isinstance(raw_jobs, list):
                 raise RemoteResponseError("GitHub jobs page is invalid")
+            seen_attempts.update(
+                attempt
+                for item in raw_jobs
+                if isinstance(item, dict)
+                and (attempt := parse_run_attempt(item.get("run_attempt"))) is not None
+            )
             if len(raw_jobs) < self._config.limits.page_size:
                 break
         else:
             raise PaginationLimitError(
                 "GitHub jobs pagination exceeded the configured page limit"
+            )
+        if run_attempt is None and len(seen_attempts) > 1:
+            raise RemoteResponseError(
+                f"run {run_id} has jobs of attempts {sorted(seen_attempts)}; "
+                "an attempt must be requested"
             )
         unique = {job.job_id: job for job in jobs}
         return tuple(
