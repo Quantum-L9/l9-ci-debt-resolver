@@ -65,8 +65,16 @@ class RepositoryCorrelationService:
                 "the SDK knowledge does not describe the subject the failed log "
                 f"declares ({error})",
             ) from error
+        absent = _supplies_no_knowledge(self._SDK)
         declared_snapshot = target.subject.snapshot_id if target.subject else None
-        if declared_snapshot is not None and snapshot.snapshot_id != declared_snapshot:
+        # An explicit absence of SDK evidence (`--no-sdk-evidence`) supplies
+        # no knowledge, so there is no snapshot to hold to the declared one.
+        # Supplied knowledge is held to it unchanged (FW-D7).
+        if (
+            not absent
+            and declared_snapshot is not None
+            and snapshot.snapshot_id != declared_snapshot
+        ):
             raise SubjectBindingError(
                 SUBJECT_KNOWLEDGE_MISMATCH,
                 "the SDK knowledge snapshot is not the snapshot the failed log "
@@ -96,7 +104,8 @@ class RepositoryCorrelationService:
             frame for frame in frames if frame.path not in resolved_paths
         )
         limitations = set(snapshot.limitations)
-        binding = target.limitation()
+        # Nothing is bound when the evidence is absent, so no binding is claimed.
+        binding = None if absent else target.limitation()
         if binding is not None:
             limitations.add(binding)
         if not frames:
@@ -159,3 +168,17 @@ class RepositoryCorrelationService:
             ),
             limitations=tuple(sorted(limitations)),
         )
+
+
+def _supplies_no_knowledge(provider: object) -> bool:
+    """Whether the provider is the explicit absence of SDK evidence.
+
+    Recognised by what supplied it -- `cli.AbsentSDKKnowledge`, built only by
+    `build-feedback-event --no-sdk-evidence <reason>` -- never by snapshot
+    strings: a supplied knowledge document carries its producer's snapshot id
+    and limitations, and must still be held to the evaluated subject (FW-D7).
+    Imported here because `cli` imports this module.
+    """
+    from l9_debt_resolver.cli import AbsentSDKKnowledge
+
+    return isinstance(provider, AbsentSDKKnowledge)
