@@ -248,3 +248,37 @@ def test_mechanism_fixture_is_schema_shaped() -> None:
     )
     document = json.loads(fixture.read_text(encoding="utf-8"))
     assert document["failure"]["mechanism"] == MECHANISM
+
+
+# --- Auditor findings (independent audit of PR #98 at 0a8e502e) -------------
+# Criterion (CTO relay, FW-M4 focus 1): failure.mechanism never undoes or
+# bypasses the repository pseudonym; no cleartext repository identity reaches
+# an emitted event through the mechanism values. #98 runs the privacy
+# validator at build and at `submit`, but `FeedbackOutbox.enqueue` and the
+# drain path (`_deliver_record`) check only the emission switch. With the
+# switch on, a cleartext mechanism stored in the outbox is delivered by drain.
+
+
+def test_audit_enabled_drain_never_delivers_a_cleartext_mechanism(
+    tmp_path: Path,
+) -> None:
+    enabled = FeedbackEmissionPolicy(failure_mechanism=True)
+    try:
+        FeedbackOutbox(directory=tmp_path, emission_policy=enabled).enqueue(
+            _with_failure(event(), mechanism=MECHANISM), now=NOW
+        )
+    except FeedbackPrivacyError:
+        pass  # refusing at the outbox is an acceptable outcome
+    transport = _RecordingTransport()
+    service = FeedbackDeliveryService(
+        outbox=FeedbackOutbox(directory=tmp_path, emission_policy=enabled),
+        transport=transport,
+        emission_policy=enabled,
+    )
+    try:
+        asyncio.run(service.drain())
+    except FeedbackPrivacyError:
+        pass  # refusing at delivery is an acceptable outcome
+    assert transport.delivered == [], (
+        "a cleartext failure.mechanism reached the transport"
+    )
