@@ -10,6 +10,6 @@
 # .github/actions/install-consumer-ci/toolchain-lock.json), so the version the
 # blocking gate runs is the version the fleet measured
 # (docs/specs/RES-MYPY-PIN.md; tests/contracts/test_mypy_pin.py holds them equal).
-mypy==2.3.0
+mypy==2.4.1
 types-PyYAML>=6.0,<7
 types-jsonschema>=4.23,<5
