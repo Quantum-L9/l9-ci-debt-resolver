@@ -43,7 +43,9 @@ Gate cleared by the S-MYPY v2 receipt: auditor-1 found zero errors at every pin 
 - [x] `make check` passes at the PR head under mypy 2.3.0. The test run prints the mypy version.
 - [x] No existing test is skipped, weakened or deleted.
 - [ ] The full CI is green on the published head.
-- [ ] Both witnesses run in pull-request CI. See *Open question*.
+- [ ] Both witnesses run in pull-request CI. They live in `tests/contracts/`, which both
+  pull-request jobs collect (RMP-D2); the job and step that collected them at the PR head are
+  recorded under *Pull-request CI placement*.
 
 ## Implementation
 
@@ -53,9 +55,9 @@ Gate cleared by the S-MYPY v2 receipt: auditor-1 found zero errors at every pin 
 | `pyproject.toml` | dev extra `mypy>=1.11,<2` → `mypy==2.3.0`. No other pin changes. |
 | `uv.lock` | Regenerated with `uv lock` (uv 0.11.32). The only changes: `mypy` `1.20.2` → `2.3.0`, and the new mypy dependency `ast-serialize` `0.13.1`. The lockfile header (`version = 1`, `revision = 3`) is unchanged. |
 | `tests/fixtures/mypy_witness/known_bad.py` | A module with exactly one `[return-value]` error and no third-party imports, so `--install-types` never needs the network |
-| `tests/toolchain/test_mypy_pin.py` | Six tests, described below |
+| `tests/contracts/test_mypy_pin.py` | Six tests, described below (moved from `tests/toolchain/` under RMP-D2) |
 
-The six tests in `tests/toolchain/test_mypy_pin.py`:
+The six tests in `tests/contracts/test_mypy_pin.py`:
 
 - `requirements-ci.txt` pins `CORE_LOCK_MYPY`.
 - Every pyproject mypy declaration pins it.
@@ -103,9 +105,9 @@ Red before, green after, for the pin tests:
   `test_the_installed_mypy_is_the_core_lock_version` fails with "the blocking gate would run mypy
   1.20.2, not the Core lock 2.3.0".
 
-## Open question: pull-request CI placement
+## Pull-request CI placement (CTO decision RMP-D2)
 
-`tests/toolchain/` (this lane's write path) is not collected by any pull-request job:
+The brief's first write path, `tests/toolchain/`, was not collected by any pull-request job:
 
 - The Test Suite job (`l9-lint-test.yml`) runs `make test-fast`, which is
   `Repo.mk:35` `pytest tests/contracts tests/classification tests/feedback tests/resilience -q`.
@@ -114,17 +116,31 @@ Red before, green after, for the pin tests:
 - The full `pytest --cov` (`:44`, and the other phase workflows) runs only on push, because of
   `if: github.event_name != 'pull_request'`.
 
-So the witnesses run in CI after merge, not before. Running them on pull requests needs one of two
-changes, and both are outside this lane's write paths:
+The CTO decided (RMP-D2) to move the tests to `tests/contracts/test_mypy_pin.py`, which both
+pull-request jobs collect. The fixture stays in `tests/fixtures/mypy_witness/`, and the
+`tests/toolchain/` copy is removed so nothing is duplicated. `Repo.mk` is untouched.
 
-- move the test under `tests/contracts/`; or
-- add `tests/toolchain` to `Repo.mk` `repo-test-fast`.
+Collected at the PR head: recorded below once the pull-request run exists.
 
-This is held for the CTO.
+## Overlap waiver (CTO decision RMP-D1)
+
+`make pr`'s overlap gate blocked publication over a textual conflict with a foreign PR, so the lane
+is published with `PR_OVERLAP=ignore`. The justification, verbatim from the CTO's decision:
+
+- The overlap is with a foreign Dependabot PR, Quantum-L9/l9-ci-debt-resolver#73 @ e85d04af
+  (`pyproject.toml`, `requirements-ci.txt`, `uv.lock`). It is 21 behind main and dormant 3 days.
+- Its target (mypy 2.4.0, `<3`) departs from the Core lock (2.3.0 at l9-ci-core 39b03bac). This
+  lane implements the master's S-MYPY follow-on order to equal the Core lock, so it supersedes #73.
+- #73 is not touched. Dependabot rebases or closes it.
+- The base probe against main must still pass. Ignore covers only the #73 overlap; any conflict
+  with main or with another PR is a new CTO-QUESTION.
+
+The lane does not stack on #73. The resolver worktree has no `.l9/cto-mode/decisions.json`, so the
+record is the environment variable plus this justification here and in the PR body.
 
 ## Evidence
 
-- `tests/toolchain`: 6 passed.
+- `tests/contracts/test_mypy_pin.py`: 6 passed.
 - `make check`: exit 0.
 - `ruff check` and `ruff format --check`: clean.
 - The full suite was not run in session (the gate refuses it); CI owns it.
@@ -133,4 +149,4 @@ Authority: coding-agent mode ACTIVE, projection `l9.projection/coding-agent-exec
 ADMITTED_AND_CURRENT, bundle `@acbd296b0714`. Applied:
 
 - L9-ASSURANCE-001: a pin is verified by tests, not asserted.
-- L9-UNKNOWN-001: the PR-CI placement gap is stated, not assumed away.
+- L9-UNKNOWN-001: the PR-CI collection proof stays open until the pull-request run shows it.
