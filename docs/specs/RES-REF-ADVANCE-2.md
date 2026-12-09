@@ -39,12 +39,16 @@ FW-M7. CTO: session_013kCcgMvqKMVk33q725REEE. Brief sha256
 - [x] `RESOLVER_REF` names a resolver main commit that contains the merges of #95, #98 and #99.
   Each SHA and its REST evidence are cited below.
 - [x] The witness test passes at the PR head and fails on the old pin `858d42f5`.
-- [ ] CI collected the witness at the PR head; the job and step are recorded below once the run
-  exists.
+- [x] CI collected the witness at head `1513b19`: workflow `RESOLVER-P0 Foundation`
+  (`.github/workflows/phase-0-foundation.yml`), job `validate`, step
+  `pytest tests/contracts tests/runtime tests/architecture` (run 48212651246, job 147992489532).
+  The log line reads `tests/contracts/test_resolver_ref_pin.py .......`, and the step ends with
+  `76 passed`.
 - [x] The workflow diff is limited to `RESOLVER_REF` and its comment.
 - [x] actionlint, zizmor and sha-pins are green locally. No existing test is skipped, weakened or
   deleted.
-- [ ] CI is green on the published head.
+- [x] CI is green on head `1513b19`. All 29 check runs ended success or skipped. The skipped
+  runs are the `Publish analysis (Core)` branches that `no-publication` short-circuits.
 
 ## The pin
 
