@@ -1,0 +1,86 @@
+{
+  "captured_at": "2026-12-09T02:20:41Z",
+  "captured_by": "RES-REF-ADVANCE-2 (GitHub REST, gh api)",
+  "compare": {
+    "858d42f50f9eee8810a5b4a639501ea27fd3c1da": {
+      "95": {
+        "ahead_by": 0,
+        "base": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+        "behind_by": 1,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/fdc2913204ac50a1aee4f19fe3c1245d6f328714...858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "head": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "merge_base_commit": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "status": "behind"
+      },
+      "98": {
+        "ahead_by": 0,
+        "base": "c41a6f35b77929c01611b34956b4a97683b9e495",
+        "behind_by": 3,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/c41a6f35b77929c01611b34956b4a97683b9e495...858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "head": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "merge_base_commit": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "status": "behind"
+      },
+      "99": {
+        "ahead_by": 0,
+        "base": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "behind_by": 4,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/f09920887e5ecd4200d6f91fb86c3846cf57d2db...858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "head": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "merge_base_commit": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "status": "behind"
+      }
+    },
+    "f09920887e5ecd4200d6f91fb86c3846cf57d2db": {
+      "95": {
+        "ahead_by": 3,
+        "base": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/fdc2913204ac50a1aee4f19fe3c1245d6f328714...f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "head": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "merge_base_commit": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+        "status": "ahead"
+      },
+      "98": {
+        "ahead_by": 1,
+        "base": "c41a6f35b77929c01611b34956b4a97683b9e495",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/c41a6f35b77929c01611b34956b4a97683b9e495...f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "head": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "merge_base_commit": "c41a6f35b77929c01611b34956b4a97683b9e495",
+        "status": "ahead"
+      },
+      "99": {
+        "ahead_by": 0,
+        "base": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/f09920887e5ecd4200d6f91fb86c3846cf57d2db...f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "head": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "merge_base_commit": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "status": "identical"
+      }
+    }
+  },
+  "repository": "Quantum-L9/l9-ci-debt-resolver",
+  "required_pulls": {
+    "95": {
+      "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/95 merge_commit_sha",
+      "merge_commit_sha": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+      "merged_at": "2026-12-08T21:00:59Z",
+      "title": "feat(feedback): subject_unbound absence reason, emission off by default (RES-SUBJECT-UNBOUND)"
+    },
+    "98": {
+      "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/98 merge_commit_sha",
+      "merge_commit_sha": "c41a6f35b77929c01611b34956b4a97683b9e495",
+      "merged_at": "2026-12-09T01:48:56Z",
+      "title": "fix(feedback): failure.mechanism never undoes the repository pseudonym (RES-MECH-PSEUDONYM)"
+    },
+    "99": {
+      "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/99 merge_commit_sha",
+      "merge_commit_sha": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+      "merged_at": "2026-12-09T02:16:52Z",
+      "title": "build(mypy): pin the blocking mypy gate to the Core lock 2.3.0, with witnesses (RES-MYPY-PIN)"
+    }
+  },
+  "schema": "l9.resolver-ref-ancestry/v1"
+}

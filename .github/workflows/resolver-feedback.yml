@@ -47,11 +47,12 @@ jobs:
     timeout-minutes: 20
     env:
       # Pin to the resolver commit that carries this workflow. Bump both together.
-      # 858d42f5 is main's merge of #96 (RES-ABSENT-SUBJECT): an explicit
-      # --no-sdk-evidence absence no longer mismatches an explicit subject. It
-      # contains #92's merge 04a2702a (RES-SUBJECT-ATTEMPT): explicit subject
-      # binding and the pinned run attempt the per-bundle knowledge pass needs.
-      RESOLVER_REF: "858d42f50f9eee8810a5b4a639501ea27fd3c1da"
+      # f0992088 is main's merge of #99 (RES-MYPY-PIN). It contains #98's merge
+      # c41a6f35 (RES-MECH-PSEUDONYM: drain-path privacy validation and mechanism
+      # pseudonyms), #95's merge fdc29132 (RES-SUBJECT-UNBOUND) and everything the
+      # previous pin 858d42f5 carried (#96, #92). tests/contracts/test_resolver_ref_pin.py
+      # holds this ref to those merges.
+      RESOLVER_REF: "f09920887e5ecd4200d6f91fb86c3846cf57d2db"
     steps:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
