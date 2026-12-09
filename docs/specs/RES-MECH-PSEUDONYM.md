@@ -98,8 +98,16 @@ Observed at `989def38`:
   - The check runs wherever `validate_feedback_event` runs:
     - in the builder;
     - in `FeedbackDeliveryService.submit`;
+    - in `FeedbackDeliveryService._deliver_record`, the one path to the
+      transport, which `drain()` also uses (audit F1 on `0a8e502e`: a cleartext
+      mechanism stored through an enabled outbox was delivered by `drain()`);
     - in the publish loader;
     - in the `validate` CLI.
+  - `FeedbackOutbox.enqueue` checks only the emission switch, as before. The
+    outbox is local state, not the wire, and #93's unchanged default-off test
+    `test_default_drain_refuses_a_stored_record_and_leaves_it` stores such a
+    record through an enabled outbox. Every route from it to the transport is
+    validated.
 - **D5 — order of checks in `submit`.** `FeedbackDeliveryService.submit` now
   checks emission before privacy. A switched-off field is refused as switched
   off, whatever it carries, so the default-off #93 test keeps its
