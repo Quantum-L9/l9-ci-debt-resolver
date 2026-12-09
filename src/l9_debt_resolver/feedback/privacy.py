@@ -6,7 +6,9 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from .emission import MECHANISM_CLASSES, MECHANISM_FIELD
 from .errors import FeedbackPrivacyError
+from .identity import MECHANISM_EVIDENCE_PREFIX, MECHANISM_OWNER_PREFIX
 
 FORBIDDEN_KEY_FRAGMENTS = (
     "token",
@@ -43,6 +45,13 @@ MAX_EVENT_BYTES = 65536
 MAX_STRING_LENGTH = 2000
 MAX_ARRAY_ITEMS = 500
 MAX_DEPTH = 10
+# RES-MECH-PSEUDONYM: the only non-null forms ``failure.mechanism.owner`` and
+# ``failure.mechanism.evidence_ref`` may take on an event. A repository slug, a
+# run or job id, a SHA or a path is not of this form, so it is refused.
+MECHANISM_PSEUDONYMS = {
+    "owner": re.compile(rf"^{MECHANISM_OWNER_PREFIX}[0-9a-f]{{64}}$"),
+    "evidence_ref": re.compile(rf"^{MECHANISM_EVIDENCE_PREFIX}[0-9a-f]{{64}}$"),
+}
 
 
 def validate_feedback_event(
@@ -61,6 +70,36 @@ def validate_feedback_event(
         path="$",
         depth=0,
     )
+    failure = event.get("failure")
+    if isinstance(failure, dict) and MECHANISM_FIELD in failure:
+        _validate_mechanism(failure[MECHANISM_FIELD])
+
+
+def _validate_mechanism(
+    mechanism: Any,
+) -> None:
+    """Refuse a ``failure.mechanism`` that could undo the repository pseudonym.
+
+    Defence in depth beside the producer (RES-MECH-PSEUDONYM): ``class`` must be
+    a closed-set gate mechanism name, and ``owner`` and ``evidence_ref`` must be
+    null or a keyed pseudonym. A shape this check cannot vouch for is refused.
+    """
+    path = f"$.failure.{MECHANISM_FIELD}"
+    if not isinstance(mechanism, dict):
+        raise FeedbackPrivacyError(f"feedback mechanism is not an object at {path}")
+    mechanism_class = mechanism.get("class")
+    if mechanism_class not in MECHANISM_CLASSES:
+        raise FeedbackPrivacyError(
+            f"unknown gate mechanism class at {path}.class: only "
+            f"{sorted(MECHANISM_CLASSES)} may be emitted in cleartext"
+        )
+    for field, shape in MECHANISM_PSEUDONYMS.items():
+        value = mechanism.get(field)
+        if value is not None and not (isinstance(value, str) and shape.match(value)):
+            raise FeedbackPrivacyError(
+                f"cleartext feedback mechanism value at {path}.{field}: it must be "
+                "null or a keyed pseudonym"
+            )
 
 
 def _validate_value(

@@ -139,12 +139,12 @@
           ],
           "properties": {
             "class": {
-              "description": "Gate mechanism class, for example code_scanning_ratchet.",
+              "description": "Gate mechanism class, for example code_scanning_ratchet. The one cleartext mechanism value: the resolver emits only names from its closed set of gate mechanism classes, none of which names or encodes a repository, run, job, attempt, SHA or path.",
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]{0,99}$"
             },
             "owner": {
-              "description": "Owner of the gate mechanism (the repository or team that operates the gate), not the owner of the underlying findings and not the remediation owner. Null when the gate owner is unknown.",
+              "description": "Owner of the gate mechanism (the repository or team that operates the gate), not the owner of the underlying findings and not the remediation owner. Never cleartext: the resolver emits a keyed pseudonym (mechanism_owner_ followed by 64 lowercase hex), keyed like repository_pseudonym, because a cleartext owner can name the subject repository and undo its pseudonym. Null when the gate owner is unknown.",
               "type": [
                 "string",
                 "null"
@@ -153,7 +153,7 @@
               "maxLength": 200
             },
             "evidence_ref": {
-              "description": "Opaque reference to the evidence that shows the mechanism fired, for example a job and line coordinate. Null when no reference is available.",
+              "description": "Opaque reference to the evidence that shows the mechanism fired, for example a job and line coordinate. Never cleartext: the resolver emits a keyed pseudonym (mechanism_evidence_ followed by 64 lowercase hex), keyed like repository_pseudonym, because a run or job coordinate identifies the subject repository. Null when no reference is available.",
               "type": [
                 "string",
                 "null"
