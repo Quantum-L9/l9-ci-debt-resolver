@@ -42,9 +42,9 @@ Gate cleared by the S-MYPY v2 receipt: auditor-1 found zero errors at every pin 
   exits 0 (green). Both are automated tests.
 - [x] `make check` passes at the PR head under mypy 2.3.0. The test run prints the mypy version.
 - [x] No existing test is skipped, weakened or deleted.
-- [ ] The full CI is green on the published head.
-- [ ] Both witnesses run in pull-request CI. They live in `tests/contracts/`, which both
-  pull-request jobs collect (RMP-D2); the job and step that collected them at the PR head are
+- [x] The full CI is green on the published head: 26 non-skipped checks green at `70a17fd`.
+- [x] Both witnesses run in pull-request CI. They live in `tests/contracts/`, which both
+  pull-request jobs collect (RMP-D2). The jobs and steps that collected them at the PR head are
   recorded under *Pull-request CI placement*.
 
 ## Implementation
@@ -120,7 +120,18 @@ The CTO decided (RMP-D2) to move the tests to `tests/contracts/test_mypy_pin.py`
 pull-request jobs collect. The fixture stays in `tests/fixtures/mypy_witness/`, and the
 `tests/toolchain/` copy is removed so nothing is duplicated. `Repo.mk` is untouched.
 
-Collected at the PR head: recorded below once the pull-request run exists.
+Collected at the PR head (#99, head `70a17fdafd36ba02e8854f4a15b234ede6728fd1`, pull-request
+event). Each log prints the version line from
+`test_the_installed_mypy_is_the_core_lock_version`, which shows `tests/contracts/test_mypy_pin.py`
+was collected and run:
+
+| Workflow / job | Run / job id | Step | Log evidence |
+|---|---|---|---|
+| L9 lint/test (`l9-lint-test.yml`) / Test Suite | run `48208668164`, job `147978979819` | `make test-fast` (`pytest tests/contracts tests/classification tests/feedback tests/resilience -q`) | line 263 `[RES-MYPY-PIN] mypy 2.3.0 (Core lock 2.3.0)`; line 268 `240 passed` |
+| RESOLVER-P0 Foundation (`phase-0-foundation.yml`) / validate | run `48208668242`, job `147978980178` | `pytest tests/contracts tests/runtime tests/architecture` | line 333 `[RES-MYPY-PIN] mypy 2.3.0 (Core lock 2.3.0)`; line 344 `69 passed` |
+| Organization CI (Core) / Analyze (central Core) | run `48208668065`, job `147978980105` | `make check`, then `make test-fast` | line 503 `+ make check`; line 506 `Success: no issues found in 102 source files` (the blocking `Repo.mk:32` gate); line 514 `[RES-MYPY-PIN] mypy 2.3.0 (Core lock 2.3.0)`; line 519 `240 passed` |
+
+All 26 non-skipped checks at `70a17fd` were green; 3 were skipped.
 
 ## Overlap waiver (CTO decision RMP-D1)
 
@@ -149,4 +160,4 @@ Authority: coding-agent mode ACTIVE, projection `l9.projection/coding-agent-exec
 ADMITTED_AND_CURRENT, bundle `@acbd296b0714`. Applied:
 
 - L9-ASSURANCE-001: a pin is verified by tests, not asserted.
-- L9-UNKNOWN-001: the PR-CI collection proof stays open until the pull-request run shows it.
+- L9-UNKNOWN-001: PR-CI collection is claimed only from the run logs cited above.
