@@ -60,8 +60,11 @@ class FeedbackDeliveryService:
         self,
         event: FeedbackEvent,
     ) -> DeliveryReceipt:
-        validate_feedback_event(event.as_dict())
+        # A switched-off field is refused first, whatever it carries; an enabled
+        # one must then pass the privacy validator, which refuses a cleartext
+        # failure.mechanism owner or evidence_ref (RES-MECH-PSEUDONYM).
         enforce_emission_policy(event.as_dict(), self._emission_policy)
+        validate_feedback_event(event.as_dict())
         record = self._outbox.enqueue(
             event,
             now=utc_now(),
@@ -83,8 +86,13 @@ class FeedbackDeliveryService:
         record: OutboxRecord,
     ) -> DeliveryReceipt:
         # Refuse before any state change: a disabled field never reaches the
-        # transport, and the record is left as it was.
+        # transport, and the record is left as it was. This is the one path to
+        # the transport (submit and drain both end here), so the privacy
+        # validator runs here too: a record stored in the outbox, for example
+        # one whose failure.mechanism carries a cleartext owner or run, is
+        # refused rather than delivered (RES-MECH-PSEUDONYM, audit F1).
         enforce_emission_policy(record.event.as_dict(), self._emission_policy)
+        validate_feedback_event(record.event.as_dict())
         current = record
         while current.attempt_count < self._maximum_attempts:
             attempt_number = current.attempt_count + 1
