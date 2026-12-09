@@ -25,7 +25,14 @@ from l9_debt_resolver.feedback.emission import (
     FeedbackEmissionPolicy,
     enforce_emission_policy,
 )
-from l9_debt_resolver.feedback.errors import FeedbackEmissionError
+from l9_debt_resolver.feedback.errors import (
+    FeedbackEmissionError,
+    FeedbackPrivacyError,
+)
+from l9_debt_resolver.feedback.identity import (
+    mechanism_evidence_pseudonym,
+    mechanism_owner_pseudonym,
+)
 from l9_debt_resolver.feedback.models import DeliveryResponse, FeedbackEvent
 from l9_debt_resolver.feedback.outbox import FeedbackOutbox
 from tests.feedback.test_file_transport import event
@@ -41,6 +48,16 @@ MECHANISM = {
     "class": "code_scanning_ratchet",
     "owner": "Quantum-L9/l9-ci-core",
     "evidence_ref": "run:47301120016/job:144932703045#L3433",
+}
+# RES-MECH-PSEUDONYM: the wire form of MECHANISM. Its owner and evidence_ref
+# are keyed pseudonyms; MECHANISM itself is the cleartext observation, which the
+# privacy validator refuses on any event.
+PSEUDONYMISED_MECHANISM = {
+    "class": MECHANISM["class"],
+    "owner": mechanism_owner_pseudonym(owner=MECHANISM["owner"], pseudonym_key=KEY),
+    "evidence_ref": mechanism_evidence_pseudonym(
+        evidence_ref=MECHANISM["evidence_ref"], pseudonym_key=KEY
+    ),
 }
 NOW = "2026-12-08T00:00:00Z"
 
@@ -187,9 +204,26 @@ def test_enabled_delivery_sends_the_mechanism(tmp_path: Path) -> None:
         transport=transport,
         emission_policy=enabled,
     )
-    receipt = asyncio.run(service.submit(_with_failure(event(), mechanism=MECHANISM)))
+    receipt = asyncio.run(
+        service.submit(_with_failure(event(), mechanism=PSEUDONYMISED_MECHANISM))
+    )
     assert receipt.status == "delivered"
-    assert transport.delivered[0].failure["mechanism"] == MECHANISM
+    assert transport.delivered[0].failure["mechanism"] == PSEUDONYMISED_MECHANISM
+
+
+def test_enabled_delivery_refuses_a_cleartext_mechanism(tmp_path: Path) -> None:
+    """RES-MECH-PSEUDONYM: the switch never sends a cleartext owner or run."""
+    enabled = FeedbackEmissionPolicy(failure_mechanism=True)
+    transport = _RecordingTransport()
+    service = FeedbackDeliveryService(
+        outbox=FeedbackOutbox(directory=tmp_path, emission_policy=enabled),
+        transport=transport,
+        emission_policy=enabled,
+    )
+    with pytest.raises(FeedbackPrivacyError, match="mechanism"):
+        asyncio.run(service.submit(_with_failure(event(), mechanism=MECHANISM)))
+    assert transport.delivered == []
+    assert list(tmp_path.glob("*.json")) == []
 
 
 def test_enforce_ignores_a_document_without_failure() -> None:

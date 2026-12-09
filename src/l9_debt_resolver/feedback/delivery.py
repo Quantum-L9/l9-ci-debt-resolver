@@ -60,8 +60,11 @@ class FeedbackDeliveryService:
         self,
         event: FeedbackEvent,
     ) -> DeliveryReceipt:
-        validate_feedback_event(event.as_dict())
+        # A switched-off field is refused first, whatever it carries; an enabled
+        # one must then pass the privacy validator, which refuses a cleartext
+        # failure.mechanism owner or evidence_ref (RES-MECH-PSEUDONYM).
         enforce_emission_policy(event.as_dict(), self._emission_policy)
+        validate_feedback_event(event.as_dict())
         record = self._outbox.enqueue(
             event,
             now=utc_now(),

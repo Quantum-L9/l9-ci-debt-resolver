@@ -28,6 +28,11 @@ MECHANISM_FIELD = "mechanism"
 CODE_SCANNING_RATCHET = "code_scanning_ratchet"
 SUBJECT_UNBOUND = "subject_unbound"
 SUBJECT_UNBOUND_LIMITATION = f"no SDK evidence: {SUBJECT_UNBOUND}"
+#: The only ``failure.mechanism.class`` values the resolver emits (RES-MECH-PSEUDONYM).
+#: ``class`` is the one mechanism value kept in cleartext, so it is a closed set of
+#: gate-mechanism names: none can name or encode a repository, run, job, attempt,
+#: SHA or path. A new class is added here, by review, never taken from input.
+MECHANISM_CLASSES = frozenset({CODE_SCANNING_RATCHET})
 
 
 @dataclass(frozen=True)
