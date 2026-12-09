@@ -5,6 +5,11 @@
 # Includes mypy and the type-stub packages ("mypy plugins") for the project's
 # declared third-party dependencies, so strict type-checking has stubs for
 # every import it may reach.
-mypy>=1.11,<2
+#
+# mypy is pinned to the Core toolchain lock (Quantum-L9/l9-ci-core
+# .github/actions/install-consumer-ci/toolchain-lock.json), so the version the
+# blocking gate runs is the version the fleet measured
+# (docs/specs/RES-MYPY-PIN.md; tests/toolchain/test_mypy_pin.py holds them equal).
+mypy==2.3.0
 types-PyYAML>=6.0,<7
 types-jsonschema>=4.23,<5
