@@ -1,0 +1,628 @@
+# Reusable: turn one failed CI run into a privacy-safe Intelligence feedback event.
+#
+# Called by a `workflow_run` listener in the repository whose CI failed, so the
+# ambient token can read that repository's job logs (`actions: read`).
+#
+# Chain: acquire-github-run -> build-feedback-event -> publish-feedback (HTTPS).
+# One event per evidence bundle: acquisition writes one bundle per complete
+# failed job, and each is built and published on its own. Events carry the
+# failure fingerprint's identity, so same-fingerprint bundles share an event_id
+# and the ingress collapses them.
+# Nothing is repaired, rerun, or validated here; the event carries the contract's
+# own "did not happen" values for those fields.
+#
+# Requires repository or organization secrets:
+#   L9_FEEDBACK_TOKEN            bearer for the Intelligence ingress
+#   L9_FEEDBACK_PSEUDONYM_KEY    >= 32 bytes, stable across all events
+name: RESOLVER Feedback
+on:
+  workflow_call:
+    inputs:
+      run-id:
+        description: Numeric id of the failed workflow run.
+        required: true
+        type: string
+      repository:
+        description: owner/name of the failed run. Defaults to the caller repository.
+        required: false
+        type: string
+        default: ""
+      attempt-number:
+        description: Attempt number recorded in the event.
+        required: false
+        type: number
+        default: 1
+    secrets:
+      L9_FEEDBACK_TOKEN:
+        required: true
+      L9_FEEDBACK_PSEUDONYM_KEY:
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  feedback:
+    name: Publish failure feedback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Pin to the resolver commit that carries this workflow. Bump both together.
+      # f0992088 is main's merge of #99 (RES-MYPY-PIN). It contains #98's merge
+      # c41a6f35 (RES-MECH-PSEUDONYM: drain-path privacy validation and mechanism
+      # pseudonyms), #95's merge fdc29132 (RES-SUBJECT-UNBOUND) and everything the
+      # previous pin 858d42f5 carried (#96, #92). tests/contracts/test_resolver_ref_pin.py
+      # holds this ref to those merges.
+      RESOLVER_REF: "f09920887e5ecd4200d6f91fb86c3846cf57d2db"
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Check out resolver at the pinned revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: Quantum-L9/l9-ci-debt-resolver
+          ref: ${{ env.RESOLVER_REF }}
+          path: .resolver-src
+          persist-credentials: false
+
+      - name: Install resolver
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --upgrade pip
+          # Editable, not a wheel: the schema registry resolves
+          # ``parents[3] / schemas / resolver`` from the source tree. A wheel
+          # install puts that path under site-packages, where schemas/ is absent.
+          python -m pip install --quiet -e .resolver-src
+
+      - name: Acquire failed run
+        id: acquire
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          # Pinned to the caller's workflow_run.run_attempt: every job, log and
+          # bundle comes from that attempt, never from a later re-run.
+          l9-debt-resolver acquire-github-run \
+            --repository "${REPOSITORY}" \
+            --run-id "${RUN_ID}" \
+            --run-attempt "${ATTEMPT_NUMBER}" \
+            --emit-bundles evidence > acquisition.json
+          python - <<'PY'
+          import json, os, pathlib
+          report = json.loads(pathlib.Path("acquisition.json").read_text())
+          bundles = sorted(pathlib.Path("evidence").glob("evidence_*.json"))
+          usable = report.get("terminal_state") == "evidence_ready" and bool(bundles)
+          print(f"terminal_state={report.get('terminal_state')} bundles={len(bundles)}")
+          with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as fh:
+              fh.write(f"usable={'true' if usable else 'false'}\n")
+              fh.write(f"bundle-count={len(bundles)}\n")
+          PY
+          if [ ! -s evidence/index.json ]; then echo "no evidence index"; fi
+
+      - name: Locate SDK finding bundle
+        # The SDK evidence for a failed run is looked for in two places, in
+        # this order (RES-SINK-LOOKUP, docs/specs/RES-SINK-LOOKUP.md):
+        #  1. The failed run itself, at its own run id and attempt. A central
+        #     nightly-sink job ("Nightly <owner/name>") uploads its own bundle
+        #     as l9-semgrep-nightly-<slug>-<run_id>-<attempt>, member
+        #     l9/nightly-<slug>/finding-bundle.json (l9-ci-core
+        #     nightly-sink.yml at e59d14cb and 2ec62578, lines 68, 84, 213).
+        #     The attempt is the caller's workflow_run.run_attempt, never
+        #     "latest".
+        #  2. Otherwise the repository's own L9 Analysis run for the same head
+        #     commit (l9.finding-bundle/v1 in
+        #     l9-semgrep-pr-semgrep-<run_id>-<attempt>). Correlation keys on
+        #     the failed run's head_sha; the bundle's own snapshot.revision is
+        #     the commit Analysis checked out and is kept as it is.
+        # No match is recorded as an absence with a reason, never as a made-up
+        # document. `no_analysis_run` is used only when neither source has one.
+        id: sdk
+        if: steps.acquire.outputs.usable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPOSITORY}/$1"
+          }
+          # The lookup is evidence about the failure, never a precondition for
+          # reporting it: an API error, a vanished artifact or a bundle the
+          # resolver cannot read records a reason and the feedback still goes.
+          absent() {
+            echo "::warning::no SDK evidence: $1"
+            python - "$1" <<'PY'
+          import json, sys
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup.update(status="absent", reason=sys.argv[1])
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          }
+          lookup_status() {
+            python -c 'import json; print(json.load(open("sdk/lookup.json"))["status"])'
+          }
+          mkdir -p sdk
+          if ! api "actions/runs/${RUN_ID}" > sdk/failed-run.json; then
+            echo "::warning::failed run ${RUN_ID} could not be read; head_sha comes from the evidence bundles"
+            echo '{}' > sdk/failed-run.json
+          fi
+          # head_sha keys the lookup. Acquisition wrote it into every evidence
+          # bundle from the same run, so it is the fallback when the run cannot
+          # be read; bundles that disagree are a defect, not a guess.
+          python - "${RUN_ID}" <<'PY'
+          import json, pathlib, sys
+          try:
+              run = json.load(open("sdk/failed-run.json"))
+          except ValueError:
+              run = {}
+          run = run if isinstance(run, dict) else {}
+          head_sha = run.get("head_sha")
+          if not head_sha:
+              revisions = {
+                  json.loads(path.read_text(encoding="utf-8"))["revision"]
+                  for path in pathlib.Path("evidence").glob("evidence_*.json")
+              }
+              if len(revisions) != 1:
+                  raise SystemExit(f"evidence bundles name {len(revisions)} revisions")
+              head_sha = revisions.pop()
+          lookup = {
+              "head_sha": head_sha,
+              "head_branch": run.get("head_branch") or "unknown",
+              "status": "absent",
+              "reason": "lookup_unavailable",
+          }
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          HEAD_SHA="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["head_sha"])')"
+          # 1. The failed run's own nightly bundles, at this run id and attempt.
+          python - "${RUN_ID}" "${ATTEMPT_NUMBER}" <<'PY'
+          import io, json, os, pathlib, re, subprocess, sys, zipfile
+          run_id, attempt = sys.argv[1], sys.argv[2]
+          own = {"decision": "pr_lookup", "status": "not_nightly", "selections": []}
+          lookup = json.load(open("sdk/lookup.json"))
+
+          def api(path):
+              done = subprocess.run(
+                  ["curl", "-fsSL",
+                   "-H", f"Authorization: Bearer {os.environ['GH_TOKEN']}",
+                   "-H", "Accept: application/vnd.github+json",
+                   f"https://api.github.com/repos/{os.environ['REPOSITORY']}/{path}"],
+                  capture_output=True,
+              )
+              return done.stdout if done.returncode == 0 else None
+
+          def slug(repository):
+              # Core's matrix slug (l9-ci-core tools/promotion_canary.py:1427).
+              return re.sub(r"[^a-z0-9]+", "-", repository.lower()).strip("-")
+
+          # The nightly-sink job is named "Nightly <owner/name>"
+          # (nightly-sink.yml:68); only such jobs are looked for here.
+          wanted = {}
+          evidence = {}
+          for path in sorted(pathlib.Path("evidence").glob("evidence_*.json")):
+              document = json.loads(path.read_text(encoding="utf-8"))
+              job = document.get("failed_job") or {}
+              provenance = (document.get("evidence") or {}).get("artifact_provenance") or {}
+              evidence[path.name] = {"job_name": job.get("name"), "subject": provenance.get("subject")}
+              found = re.fullmatch(r"Nightly ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", str(job.get("name", "")))
+              if found:
+                  matrix_id = "nightly-" + slug(found.group(1))
+                  wanted[f"l9-semgrep-{matrix_id}-{run_id}-{attempt}"] = {
+                      "job_name": job["name"],
+                      "subject_repository": found.group(1),
+                      "member": f"l9/{matrix_id}/finding-bundle.json",
+                  }
+          if wanted and not re.fullmatch(r"[1-9][0-9]*", attempt):
+              own.update(status="unavailable", reason="lookup_unavailable")
+          elif wanted:
+              listed, page = [], 1
+              while page <= 10:
+                  raw = api(f"actions/runs/{run_id}/artifacts?per_page=100&page={page}")
+                  try:
+                      items = json.loads(raw).get("artifacts") if raw is not None else None
+                  except (ValueError, AttributeError):
+                      items = None
+                  if not isinstance(items, list):
+                      listed = None
+                      break
+                  listed.extend(item for item in items if isinstance(item, dict))
+                  if len(items) < 100:
+                      break
+                  page += 1
+              if listed is None:
+                  own.update(status="unavailable", reason="lookup_unavailable")
+              else:
+                  # Exact names only: the name carries the run id and the
+                  # attempt, so another attempt's bundle is never selected.
+                  matching = [
+                      item for item in listed
+                      if item.get("name") in wanted
+                      and str((item.get("workflow_run") or {}).get("id", run_id)) == run_id
+                  ]
+                  live = [item for item in matching if not item.get("expired")]
+                  if not matching:
+                      own.update(status="none", reason="artifact_missing")
+                  elif not live:
+                      own.update(status="none", reason="artifact_expired")
+                  else:
+                      reasons = []
+                      # Why each wanted artifact did not yield a bundle, by job.
+                      unusable = {
+                          spec["job_name"]: ("artifact_expired" if name in {i.get("name") for i in matching} else "artifact_missing")
+                          for name, spec in wanted.items()
+                      }
+                      per_bundle = pathlib.Path("sdk/per-bundle")
+                      per_bundle.mkdir(parents=True, exist_ok=True)
+                      for item in sorted(live, key=lambda value: value["name"]):
+                          selection = {"artifact_id": item["id"], "artifact_name": item["name"], **wanted[item["name"]]}
+                          data = api(f"actions/artifacts/{item['id']}/zip")
+                          if data is None or not zipfile.is_zipfile(io.BytesIO(data)):
+                              reasons.append("artifact_download_failed")
+                              unusable[selection["job_name"]] = reasons[-1]
+                              continue
+                          with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                              if selection["member"] not in archive.namelist():
+                                  reasons.append("artifact_missing_finding_bundle")
+                                  unusable[selection["job_name"]] = reasons[-1]
+                                  continue
+                              raw = archive.read(selection["member"])
+                              try:
+                                  bundle = json.loads(raw)
+                              except ValueError:
+                                  bundle = None
+                          if not isinstance(bundle, dict) or bundle.get("schema") != "l9.finding-bundle/v1":
+                              reasons.append("artifact_not_a_finding_bundle")
+                              unusable[selection["job_name"]] = reasons[-1]
+                              continue
+                          selection["analysis_revision"] = (bundle.get("snapshot") or {}).get("revision")
+                          selection["finding_count"] = len(bundle.get("findings") or [])
+                          # One file per subject: bundles of different subjects
+                          # never meet in one knowledge document.
+                          selection["bundle"] = str(per_bundle / f"{item['name']}.finding-bundle.json")
+                          pathlib.Path(selection["bundle"]).write_bytes(raw)
+                          unusable.pop(selection["job_name"], None)
+                          own["selections"].append(selection)
+                      own["decision"] = "decided"
+                      if own["selections"]:
+                          # Located in the failed run itself: one knowledge
+                          # document per evidence bundle, bound to that bundle's
+                          # own evaluated subject through the explicit subject
+                          # record acquisition wrote (RES-SUBJECT-ATTEMPT, #92).
+                          # Without that record, or when it names another
+                          # repository or revision than the bundle's snapshot,
+                          # the bundle is not bound -- never to the host head.
+                          by_job = {s["job_name"]: s for s in own["selections"]}
+                          records = {}
+                          for name, item in evidence.items():
+                              selection = by_job.get(item["job_name"])
+                              subject = item["subject"] if isinstance(item["subject"], dict) else {}
+                              if selection is None:
+                                  record = {"mode": "absent", "reason": unusable.get(item["job_name"], "no_analysis_run")}
+                              elif (
+                                  subject.get("binding") == "explicit"
+                                  and subject.get("repository") == selection["subject_repository"]
+                                  and subject.get("revision") == selection["analysis_revision"]
+                              ):
+                                  knowledge = str(per_bundle / f"{pathlib.Path(name).stem}.knowledge.json")
+                                  built = subprocess.run(
+                                      ["l9-debt-resolver", "build-sdk-knowledge", selection["bundle"],
+                                       "--repository", selection["subject_repository"], "--output", knowledge],
+                                  )
+                                  record = (
+                                      {"mode": "subject", "knowledge": knowledge,
+                                       "subject_repository": selection["subject_repository"],
+                                       "subject_revision": selection["analysis_revision"],
+                                       "artifact_name": selection["artifact_name"]}
+                                      if built.returncode == 0
+                                      else {"mode": "absent", "reason": "knowledge_build_failed"}
+                                  )
+                              else:
+                                  record = {"mode": "absent", "reason": "revision_unbound"}
+                              records[name] = record
+                              (per_bundle / name).write_text(json.dumps(record, indent=2), encoding="utf-8")
+                          own.update(status="located", reason=None, records=records)
+                          lookup.update(status="per_bundle", reason=None)
+                      else:
+                          own.update(status="unusable", reason=reasons[0])
+                          lookup.update(status="absent", reason=own["reason"])
+                      lookup.update(
+                          source="failed_run",
+                          analysis_run_id=int(run_id),
+                          analysis_run_attempt=int(attempt),
+                      )
+                      revisions = {s["analysis_revision"] for s in own["selections"]}
+                      if len(revisions) == 1:
+                          lookup["analysis_revision"] = revisions.pop()
+                      json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          json.dump(own, open("sdk/own-run.json", "w"), indent=2)
+          print(json.dumps(own, sort_keys=True))
+          PY
+          OWN_DECISION="$(python -c 'import json; print(json.load(open("sdk/own-run.json"))["decision"])')"
+          # 2. The repository's own L9 Analysis run for the same head.
+          if [ "${OWN_DECISION}" = "pr_lookup" ]; then
+          if ! api "actions/runs?head_sha=${HEAD_SHA}&per_page=100" > sdk/analysis-runs.json; then
+            echo '{"workflow_runs": null}' > sdk/analysis-runs.json
+          fi
+          python - "${HEAD_SHA}" <<'PY'
+          import json, sys
+          head_sha = sys.argv[1]
+          workflow = ".github/workflows/l9-analysis.yml"
+          try:
+              listed = json.load(open("sdk/analysis-runs.json")).get("workflow_runs")
+          except (ValueError, AttributeError):
+              listed = None
+          runs = [
+              run
+              for run in listed or []
+              if run.get("path") == workflow and run.get("head_sha") == head_sha
+          ]
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup.update(status="absent", reason="no_analysis_run")
+          if listed is None:
+              lookup["reason"] = "lookup_unavailable"
+          elif runs:
+              run = max(runs, key=lambda item: item["id"])
+              attempt = run.get("run_attempt") or 1
+              lookup.update(
+                  analysis_run_id=run["id"],
+                  analysis_run_attempt=attempt,
+                  artifact_name=f"l9-semgrep-pr-semgrep-{run['id']}-{attempt}",
+              )
+              if run.get("status") != "completed":
+                  lookup["reason"] = "analysis_run_incomplete"
+              elif run.get("conclusion") != "success":
+                  lookup["reason"] = "analysis_run_not_successful"
+              else:
+                  lookup.update(status="pending", reason=None)
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          if [ "$(lookup_status)" = "pending" ]; then
+            ANALYSIS_RUN_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["analysis_run_id"])')"
+            ARTIFACT_NAME="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_name"])')"
+            if ! api "actions/runs/${ANALYSIS_RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" > sdk/artifacts.json; then
+              echo '{"artifacts": null}' > sdk/artifacts.json
+            fi
+            python - <<'PY'
+          import json
+          lookup = json.load(open("sdk/lookup.json"))
+          try:
+              listed = json.load(open("sdk/artifacts.json")).get("artifacts")
+          except (ValueError, AttributeError):
+              listed = None
+          artifacts = [
+              item for item in listed or [] if item.get("name") == lookup["artifact_name"]
+          ]
+          live = [item for item in artifacts if not item.get("expired")]
+          if listed is None:
+              lookup.update(status="absent", reason="lookup_unavailable")
+          elif live:
+              lookup["artifact_id"] = live[0]["id"]
+          else:
+              lookup.update(
+                  status="absent",
+                  reason="artifact_expired" if artifacts else "artifact_missing",
+              )
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          fi
+          if [ "$(lookup_status)" = "pending" ]; then
+            ARTIFACT_ID="$(python -c 'import json; print(json.load(open("sdk/lookup.json"))["artifact_id"])')"
+            if ! api "actions/artifacts/${ARTIFACT_ID}/zip" > sdk/artifact.zip; then
+              # Listed live but gone at download (expiry race) or refused.
+              : > sdk/artifact.zip
+            fi
+            # Only the finding bundle is read out of the archive; nothing is
+            # extracted to disk by name, and an evidence bundle can never reach
+            # the finding-bundle adapter from here.
+            python - <<'PY'
+          import json, zipfile
+          member = "l9/pr-semgrep/finding-bundle.json"
+          lookup = json.load(open("sdk/lookup.json"))
+          if not zipfile.is_zipfile("sdk/artifact.zip"):
+              lookup.update(status="absent", reason="artifact_download_failed")
+              json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+              raise SystemExit(0)
+          with zipfile.ZipFile("sdk/artifact.zip") as archive:
+              names = set(archive.namelist())
+              if member in names:
+                  data = archive.read(member)
+                  try:
+                      bundle = json.loads(data)
+                  except ValueError:
+                      bundle = None
+                  if isinstance(bundle, dict) and bundle.get("schema") == "l9.finding-bundle/v1":
+                      open("sdk/finding-bundle.json", "wb").write(data)
+                      lookup.update(status="present", reason=None)
+                      lookup["analysis_revision"] = (bundle.get("snapshot") or {}).get("revision")
+                      lookup["finding_count"] = len(bundle.get("findings") or [])
+                  else:
+                      lookup.update(status="absent", reason="artifact_not_a_finding_bundle")
+              else:
+                  lookup.update(status="absent", reason="artifact_missing_finding_bundle")
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          fi
+          fi
+          # `no_analysis_run` claims neither source has a bundle. When the
+          # failed run's own lookup could not be completed, or a nightly job's
+          # bundle is missing or expired, that claim is not proven.
+          python - <<'PY'
+          import json
+          own = json.load(open("sdk/own-run.json"))
+          lookup = json.load(open("sdk/lookup.json"))
+          if lookup.get("reason") == "no_analysis_run" and own["status"] in ("unavailable", "none"):
+              lookup["reason"] = own["reason"]
+              json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          if [ "$(lookup_status)" = "present" ] && ! l9-debt-resolver build-sdk-knowledge sdk/finding-bundle.json \
+              --repository "${REPOSITORY}" \
+              --output sdk-knowledge.json; then
+            rm -f sdk-knowledge.json
+            absent knowledge_build_failed
+          fi
+          if [ "$(lookup_status)" = "present" ]; then
+            ANALYSIS_REVISION="$(python -c 'import json; print(json.load(open("sdk/lookup.json")).get("analysis_revision") or "")')"
+            if [ "${ANALYSIS_REVISION}" = "${HEAD_SHA}" ]; then
+              BINDING=direct
+            elif api "commits/${ANALYSIS_REVISION}" > sdk/knowledge-commit.json; then
+              # A pull_request analysis checks out the merge of the head into
+              # the base. The knowledge stays at that revision; it is bound to
+              # the head only when the head is one of the merge's parents, and
+              # build-feedback-event checks the same commit document again.
+              BINDING="$(python - "${HEAD_SHA}" <<'PY'
+          import json, sys
+          commit = json.load(open("sdk/knowledge-commit.json"))
+          parents = [parent.get("sha") for parent in commit.get("parents") or []]
+          print("merge_commit" if len(parents) >= 2 and sys.argv[1] in parents else "unbound")
+          PY
+              )"
+            else
+              BINDING=unverified
+            fi
+            python - "${BINDING}" <<'PY'
+          import json, sys
+          binding = sys.argv[1]
+          lookup = json.load(open("sdk/lookup.json"))
+          lookup["binding"] = binding
+          if binding == "unbound":
+              lookup.update(status="absent", reason="revision_unbound")
+          elif binding == "unverified":
+              lookup.update(status="absent", reason="revision_binding_unverified")
+          json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
+          PY
+          fi
+          python - <<'PY'
+          import json, os
+          lookup = json.load(open("sdk/lookup.json"))
+          print(json.dumps(lookup, sort_keys=True))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"sdk-evidence={lookup['status']}\n")
+              fh.write(f"sdk-absence-reason={lookup.get('reason') or ''}\n")
+              fh.write(f"analysis-run-id={lookup.get('analysis_run_id') or ''}\n")
+              fh.write(f"analysis-revision={lookup.get('analysis_revision') or ''}\n")
+              fh.write(f"sdk-binding={lookup.get('binding') or ''}\n")
+              fh.write(f"head-sha={lookup['head_sha']}\n")
+              fh.write(f"head-branch={lookup['head_branch']}\n")
+          PY
+
+      - name: Build feedback event
+        if: steps.acquire.outputs.usable == 'true'
+        env:
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+          SDK_EVIDENCE: ${{ steps.sdk.outputs.sdk-evidence }}
+          SDK_ABSENCE_REASON: ${{ steps.sdk.outputs.sdk-absence-reason }}
+          SDK_BINDING: ${{ steps.sdk.outputs.sdk-binding }}
+          HEAD_SHA: ${{ steps.sdk.outputs.head-sha }}
+          HEAD_BRANCH: ${{ steps.sdk.outputs.head-branch }}
+          ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
+          L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
+        run: |
+          set -euo pipefail
+          # The knowledge comes from the lookup step, bound to the head when it
+          # was analysed at a pull-request merge commit, or its absence is named.
+          # `per_bundle`: the failed run carried its own bundles, and each
+          # evidence bundle has its own record (sdk/per-bundle/<name>): a
+          # knowledge document bound to its own subject, or a named absence.
+          if [ "${SDK_EVIDENCE}" = "per_bundle" ]; then
+            KNOWLEDGE=()
+          elif [ "${SDK_EVIDENCE}" = "present" ]; then
+            KNOWLEDGE=(--SDK-knowledge sdk-knowledge.json)
+            if [ "${SDK_BINDING}" = "merge_commit" ]; then
+              KNOWLEDGE+=(
+                --sdk-knowledge-for-head "${HEAD_SHA}"
+                --sdk-knowledge-commit sdk/knowledge-commit.json
+              )
+            elif [ "${SDK_BINDING}" != "direct" ]; then
+              echo "::error::unexpected SDK binding '${SDK_BINDING}'"
+              exit 1
+            fi
+          else
+            KNOWLEDGE=(--no-sdk-evidence "${SDK_ABSENCE_REASON}")
+          fi
+          # Byte order, the same order the acquire step counted in.
+          export LC_ALL=C
+          shopt -s nullglob
+          bundles=(evidence/evidence_*.json)
+          if [ "${#bundles[@]}" -ne "${BUNDLE_COUNT}" ]; then
+            echo "::error::expected ${BUNDLE_COUNT} evidence bundles, found ${#bundles[@]}"
+            exit 1
+          fi
+          mkdir -p feedback-events
+          for bundle in "${bundles[@]}"; do
+            name="$(basename "${bundle}")"
+            if [ "${SDK_EVIDENCE}" = "per_bundle" ]; then
+              record="sdk/per-bundle/${name}"
+              if [ ! -s "${record}" ]; then
+                echo "::error::no SDK record for ${name}"
+                exit 1
+              fi
+              mode="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["mode"])' "${record}")"
+              if [ "${mode}" = "subject" ]; then
+                KNOWLEDGE=(--SDK-knowledge "$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["knowledge"])' "${record}")")
+              else
+                KNOWLEDGE=(--no-sdk-evidence "$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["reason"])' "${record}")")
+              fi
+            fi
+            l9-debt-resolver build-feedback-event \
+              --evidence-bundle "${bundle}" \
+              "${KNOWLEDGE[@]}" \
+              --repository "${REPOSITORY}" \
+              --run-id "${RUN_ID}" \
+              --branch "${HEAD_BRANCH}" \
+              --attempt-number "${ATTEMPT_NUMBER}" \
+              --output "feedback-events/event_${name#evidence_}"
+          done
+
+      - name: Publish feedback
+        if: steps.acquire.outputs.usable == 'true'
+        env:
+          L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+          BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          shopt -s nullglob
+          events=(feedback-events/event_*.json)
+          if [ "${#events[@]}" -ne "${BUNDLE_COUNT}" ]; then
+            echo "::error::expected ${BUNDLE_COUNT} feedback events, found ${#events[@]}"
+            exit 1
+          fi
+          # Publish every event before failing, so one refused event does not
+          # drop the others; a refused event stays in the outbox.
+          failed=0
+          for event in "${events[@]}"; do
+            if ! l9-debt-resolver publish-feedback \
+              --event "${event}" \
+              --outbox .resolver-feedback-outbox \
+              --transport https \
+              --destination https://feedback.quantumaipartners.com/api/v1/events; then
+              echo "::error::publish failed for ${event}"
+              failed=$((failed + 1))
+            fi
+          done
+          echo "published=$(( ${#events[@]} - failed )) failed=${failed}"
+          [ "${failed}" -eq 0 ]
+
+      - name: Preserve outbox on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: resolver-feedback-outbox
+          path: |
+            .resolver-feedback-outbox
+            acquisition.json
+          retention-days: 7
+          if-no-files-found: ignore

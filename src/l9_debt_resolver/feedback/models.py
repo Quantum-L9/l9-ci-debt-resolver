@@ -5,6 +5,21 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class GateMechanism:
+    """The gate failure mechanism as the resolver observed it, in cleartext.
+
+    This is producer input only. It never reaches the wire as given:
+    ``build_feedback_event`` emits ``owner`` and ``evidence_ref`` as keyed
+    pseudonyms and accepts only a ``mechanism_class`` from the closed set
+    ``emission.MECHANISM_CLASSES`` (RES-MECH-PSEUDONYM). ``None`` means unknown.
+    """
+
+    mechanism_class: str
+    owner: str | None
+    evidence_ref: str | None
+
+
+@dataclass(frozen=True)
 class FeedbackEvent:
     event_id: str
     idempotency_key: str

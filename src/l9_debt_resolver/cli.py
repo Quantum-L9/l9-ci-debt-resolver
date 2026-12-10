@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 import os
 from importlib.metadata import version
@@ -16,12 +17,15 @@ from .classification.models import (
     ClassificationSignal,
     ClassificationTrace,
 )
+from .contracts.canonical import namespaced_identity
 from .contracts.schema import SchemaValidator, schema_root
 from .correlation.loader import load_evidence_bundle
+from .correlation.models import EvidenceBundle, StackFrame
 from .feedback.builder import build_feedback_event
 from .feedback.delivery import FeedbackDeliveryService
 from .feedback.file_transport import JSONFileFeedbackTransport
 from .feedback.http_transport import HTTPSFeedbackTransport
+from .feedback.identity import stable_hash
 from .feedback.loader import load_feedback_event
 from .feedback.observation import observed_failure_outcome
 from .feedback.outbox import FeedbackOutbox
@@ -36,7 +40,15 @@ from .runtime.correlation_service import ResolverCorrelationRuntime
 from .runtime.feedback_service import ResolverFeedbackService
 from .runtime.remediation_service import RemediationService
 from .sdk.document_adapter import DocumentSDKKnowledgeProvider
+from .sdk.errors import SDKContractError, SnapshotMismatchError
 from .sdk.finding_bundle_adapter import FindingBundleKnowledgeAdapter
+from .sdk.models import (
+    SDKContractReference,
+    SDKFindingReference,
+    SDKRepositoryEntity,
+    SDKSnapshot,
+)
+from .sdk.protocol import SDKKnowledgeProvider
 from .validation.json_gateway import JSONSDKValidationGateway
 
 
@@ -48,6 +60,255 @@ def emit(value: Any) -> None:
             sort_keys=True,
             separators=(",", ":"),
         )
+    )
+
+
+# Why a failed run has no SDK evidence, as the feedback workflow observed it.
+# Closed on purpose: the reason reaches Intelligence as the event limitation
+# "no SDK evidence: <reason>", and an open string would let any text through.
+# `subject_unbound` (a bundle was located, but this resolver could not bind the
+# subject it evaluated) is accepted here but refused on the wire by default:
+# see `feedback.emission.FeedbackEmissionPolicy.subject_unbound_absence_reason`.
+NO_SDK_EVIDENCE_REASONS = (
+    "no_analysis_run",
+    "analysis_run_incomplete",
+    "analysis_run_not_successful",
+    "artifact_missing",
+    "artifact_expired",
+    "artifact_missing_finding_bundle",
+    "artifact_not_a_finding_bundle",
+    "revision_unbound",
+    "revision_binding_unverified",
+    "lookup_unavailable",
+    "artifact_download_failed",
+    "knowledge_build_failed",
+    "subject_unbound",
+)
+
+
+class AbsentSDKKnowledge:
+    """No SDK evidence exists for this failure, and the event says so.
+
+    Every lookup is empty and the snapshot carries the absence as a limitation,
+    which the feedback event inherits. This replaces a hand-written knowledge
+    document with `findings: []`, which claimed a scan that found nothing.
+    """
+
+    def __init__(self, reason: str) -> None:
+        if reason not in NO_SDK_EVIDENCE_REASONS:
+            raise SDKContractError(f"unknown no-SDK-evidence reason: {reason}")
+        self._reason = reason
+
+    async def open_repository_snapshot(
+        self,
+        *,
+        repository: str,
+        revision: str,
+    ) -> SDKSnapshot:
+        return SDKSnapshot(
+            snapshot_id=namespaced_identity(
+                "snapshot_absent_",
+                {
+                    "repository": repository,
+                    "revision": revision,
+                    "reason": self._reason,
+                },
+            ),
+            repository=repository,
+            revision=revision,
+            capability_profile=(),
+            limitations=(f"no SDK evidence: {self._reason}",),
+        )
+
+    async def resolve_repository_entities(
+        self,
+        *,
+        snapshot_id: str,
+        locations: tuple[StackFrame, ...],
+    ) -> tuple[SDKRepositoryEntity, ...]:
+        return ()
+
+    async def find_related_tests(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+    ) -> tuple[SDKRepositoryEntity, ...]:
+        return ()
+
+    async def find_applicable_contracts(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+    ) -> tuple[SDKContractReference, ...]:
+        return ()
+
+    async def correlate_findings(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+        evidence_ids: tuple[str, ...],
+    ) -> tuple[SDKFindingReference, ...]:
+        return ()
+
+
+class MergeCommitBoundSDKKnowledge:
+    """SDK knowledge analysed at a pull-request merge commit, bound to its head.
+
+    A pull_request run checks out the merge of the head into the base, so the
+    finding bundle names that merge commit while the failed run, and its
+    evidence bundle, name the head. The knowledge keeps its own revision. It is
+    accepted for the head only when the commit document -- the REST
+    `repos/{owner}/{repo}/commits/{rev}` response for the knowledge revision --
+    shows a merge commit with the head among its parents; anything else is a
+    `SnapshotMismatchError`. The binding is recorded as an event limitation,
+    with both commits as hashes, the way the event records every other
+    identifier.
+    """
+
+    def __init__(
+        self,
+        knowledge: SDKKnowledgeProvider,
+        *,
+        head: str,
+        commit: dict[str, Any],
+    ) -> None:
+        merge = commit.get("sha")
+        parents = [
+            parent.get("sha")
+            for parent in commit.get("parents") or ()
+            if isinstance(parent, dict)
+        ]
+        if not isinstance(merge, str) or not merge:
+            raise SDKContractError("commit document names no sha")
+        if len(parents) < 2 or head not in parents:
+            raise SnapshotMismatchError(
+                "SDK knowledge revision is not a merge commit of the failed head"
+            )
+        self._knowledge = knowledge
+        self._head = head
+        self._merge = merge
+
+    async def open_repository_snapshot(
+        self,
+        *,
+        repository: str,
+        revision: str,
+    ) -> SDKSnapshot:
+        if revision != self._head:
+            raise SnapshotMismatchError(
+                "evidence revision is not the head the SDK knowledge is bound to"
+            )
+        snapshot = await self._knowledge.open_repository_snapshot(
+            repository=repository,
+            revision=self._merge,
+        )
+        binding = (
+            f"sdk evidence bound via PR merge commit sha256:{stable_hash(self._merge)} "
+            f"(parent sha256:{stable_hash(self._head)})"
+        )
+        return dataclasses.replace(
+            snapshot,
+            limitations=(*snapshot.limitations, binding),
+        )
+
+    async def resolve_repository_entities(
+        self,
+        *,
+        snapshot_id: str,
+        locations: tuple[StackFrame, ...],
+    ) -> tuple[SDKRepositoryEntity, ...]:
+        return await self._knowledge.resolve_repository_entities(
+            snapshot_id=snapshot_id, locations=locations
+        )
+
+    async def find_related_tests(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+    ) -> tuple[SDKRepositoryEntity, ...]:
+        return await self._knowledge.find_related_tests(
+            snapshot_id=snapshot_id, entity_ids=entity_ids
+        )
+
+    async def find_applicable_contracts(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+    ) -> tuple[SDKContractReference, ...]:
+        return await self._knowledge.find_applicable_contracts(
+            snapshot_id=snapshot_id, entity_ids=entity_ids
+        )
+
+    async def correlate_findings(
+        self,
+        *,
+        snapshot_id: str,
+        entity_ids: tuple[str, ...],
+        evidence_ids: tuple[str, ...],
+    ) -> tuple[SDKFindingReference, ...]:
+        return await self._knowledge.correlate_findings(
+            snapshot_id=snapshot_id,
+            entity_ids=entity_ids,
+            evidence_ids=evidence_ids,
+        )
+
+
+def _feedback_attempt_number(bundle: EvidenceBundle, requested: int | None) -> int:
+    """The run attempt the event records.
+
+    Evidence acquired with a pinned attempt carries it in its provenance, and
+    that attempt is the one the event describes. A caller value is an override
+    that must agree with it; a disagreement means the caller is describing a
+    different attempt from the one whose log was classified, and is refused.
+    Evidence that predates attempt pinning records none, and only then is the
+    caller's value, or 1, used.
+    """
+    if requested is not None and requested < 1:
+        raise SystemExit("--attempt-number must be positive")
+    provenance = getattr(bundle.evidence, "artifact_provenance", None)
+    recorded = provenance.get("run_attempt") if isinstance(provenance, dict) else None
+    if recorded is None:
+        return requested if requested is not None else 1
+    if isinstance(recorded, bool) or not isinstance(recorded, int) or recorded < 1:
+        raise SystemExit("the evidence bundle records an invalid run attempt")
+    if requested is not None and requested != recorded:
+        raise SystemExit(
+            f"--attempt-number {requested} disagrees with the evidence, which "
+            f"was acquired from attempt {recorded}"
+        )
+    attempt: int = recorded
+    return attempt
+
+
+def _feedback_sdk_knowledge(arguments: argparse.Namespace) -> SDKKnowledgeProvider:
+    if arguments.no_sdk_evidence is not None:
+        if arguments.sdk_knowledge_for_head or arguments.sdk_knowledge_commit:
+            raise SystemExit(
+                "--no-sdk-evidence takes no --sdk-knowledge-for-head or "
+                "--sdk-knowledge-commit"
+            )
+        return AbsentSDKKnowledge(arguments.no_sdk_evidence)
+    knowledge = DocumentSDKKnowledgeProvider.from_path(arguments.SDK_knowledge)
+    if arguments.sdk_knowledge_for_head is None:
+        if arguments.sdk_knowledge_commit is not None:
+            raise SystemExit("--sdk-knowledge-commit needs --sdk-knowledge-for-head")
+        return knowledge
+    if arguments.sdk_knowledge_commit is None:
+        # The parent relation is never assumed: without the commit document
+        # there is no binding.
+        raise SystemExit("--sdk-knowledge-for-head needs --sdk-knowledge-commit")
+    commit = json.loads(arguments.sdk_knowledge_commit.read_text(encoding="utf-8"))
+    if not isinstance(commit, dict):
+        raise SDKContractError("commit document must be an object")
+    return MergeCommitBoundSDKKnowledge(
+        knowledge,
+        head=arguments.sdk_knowledge_for_head,
+        commit=commit,
     )
 
 
@@ -133,6 +394,16 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
     )
     acquire.add_argument(
+        "--run-attempt",
+        type=int,
+        default=None,
+        help=(
+            "Attempt of the run to acquire. Default: the attempt the run "
+            "reports when acquisition starts. Every job, log and bundle comes "
+            "from this one attempt; a later re-run never replaces it."
+        ),
+    )
+    acquire.add_argument(
         "--repository-root",
         default=None,
         help=("Optional checkout root to redact from logs"),
@@ -172,10 +443,36 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         type=Path,
     )
-    feedback_build.add_argument(
+    knowledge_source = feedback_build.add_mutually_exclusive_group(required=True)
+    knowledge_source.add_argument(
         "--SDK-knowledge",
-        required=True,
         type=Path,
+    )
+    knowledge_source.add_argument(
+        "--no-sdk-evidence",
+        choices=NO_SDK_EVIDENCE_REASONS,
+        help=(
+            "No SDK evidence exists for this failure; record why as the event "
+            "limitation 'no SDK evidence: <reason>' instead of a knowledge document."
+        ),
+    )
+    feedback_build.add_argument(
+        "--sdk-knowledge-for-head",
+        default=None,
+        help=(
+            "The failed run's head commit, when --SDK-knowledge was analysed at a "
+            "pull-request merge commit of it. Needs --sdk-knowledge-commit."
+        ),
+    )
+    feedback_build.add_argument(
+        "--sdk-knowledge-commit",
+        type=Path,
+        default=None,
+        help=(
+            "REST commit document (repos/{owner}/{repo}/commits/{rev}) for the "
+            "knowledge revision; it must list --sdk-knowledge-for-head as a parent "
+            "of a merge commit."
+        ),
     )
     feedback_build.add_argument(
         "--repository",
@@ -193,7 +490,13 @@ def build_parser() -> argparse.ArgumentParser:
     feedback_build.add_argument(
         "--attempt-number",
         type=int,
-        default=1,
+        default=None,
+        help=(
+            "Run attempt recorded in the event. Default: the attempt the "
+            "evidence bundle records. When given it must equal that attempt, "
+            "or the event is refused. Only evidence that records no attempt "
+            "falls back to this value, or to 1 without it."
+        ),
     )
     feedback_build.add_argument(
         "--pseudonym-key-environment",
@@ -265,6 +568,7 @@ async def acquire_github_run(
     repository_root: str | None,
     api_url: str,
     emit_bundles: Path | None = None,
+    run_attempt: int | None = None,
 ) -> dict[str, Any]:
     provider = GitHubActionsProvider.from_environment(
         repository_root=repository_root,
@@ -274,6 +578,7 @@ async def acquire_github_run(
     outcome = await service.acquire_with_bundles(
         repository=repository,
         run_id=run_id,
+        run_attempt=run_attempt,
     )
     if emit_bundles is not None:
         _write_evidence_bundles(outcome.projection, emit_bundles)
@@ -456,7 +761,8 @@ def main() -> int:
                 "makes it reversible by hashing a candidate list"
             )
         bundle = load_evidence_bundle(arguments.evidence_bundle)
-        SDK = DocumentSDKKnowledgeProvider.from_path(arguments.SDK_knowledge)
+        attempt_number = _feedback_attempt_number(bundle, arguments.attempt_number)
+        SDK = _feedback_sdk_knowledge(arguments)
         # Correlation runs in-process rather than reading a previously written
         # correlate-classify document: there is no loader for
         # `RepositoryCorrelation`, and re-parsing our own output would risk the
@@ -474,7 +780,7 @@ def main() -> int:
             pseudonym_key=key.encode("utf-8"),
             provider=arguments.provider,
             resolver_version=version("l9-ci-debt-resolver"),
-            attempt_number=arguments.attempt_number,
+            attempt_number=attempt_number,
             classification_trace=result.classification,
             correlation=result.correlation,
             resolution_outcome=outcome,
@@ -524,6 +830,7 @@ def main() -> int:
                 repository_root=(arguments.repository_root),
                 api_url=arguments.api_url,
                 emit_bundles=arguments.emit_bundles,
+                run_attempt=arguments.run_attempt,
             )
         )
         emit(report)

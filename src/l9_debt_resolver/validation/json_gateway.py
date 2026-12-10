@@ -8,23 +8,29 @@ from l9_debt_resolver.classification.models import (
 )
 from l9_debt_resolver.remediation.models import (
     RemediationPlan,
-    TransactionResult,
 )
 
 from .models import (
-    GraphDelta,
     SDKValidationPlan,
     ValidationStep,
     ValidationStepResult,
 )
 from .runner import ValidationCommandRunner
 
+NON_AUTHORITATIVE_LIMITATION = (
+    "offline JSON SDK validation document: non-authoritative, "
+    "not an SDK-issued validation result"
+)
+
 
 class JSONSDKValidationGateway:
     """
     Offline/public-contract SDK validation adapter.
     The SDK-produced document owns the validation plan identity and permitted
-    commands. Resolver does not invent validation semantics.
+    commands. Resolver does not invent validation semantics, and it does not
+    take the document's word for the outcome: every plan it yields is labelled
+    non-authoritative, and a result identity in the document is surfaced as
+    ``supplied_result_id`` so validation rejects it.
     """
 
     def __init__(
@@ -81,13 +87,19 @@ class JSONSDKValidationGateway:
             ),
             limitations=tuple(
                 sorted(
-                    str(value)
-                    for value in plan.get(
-                        "limitations",
-                        [],
-                    )
+                    {
+                        NON_AUTHORITATIVE_LIMITATION,
+                        *(
+                            str(value)
+                            for value in plan.get(
+                                "limitations",
+                                [],
+                            )
+                        ),
+                    }
                 )
             ),
+            supplied_result_id=_supplied_result_id(self._document),
         )
 
     async def execute_validation_step(
@@ -99,74 +111,20 @@ class JSONSDKValidationGateway:
         if not isinstance(step, ValidationStep):
             raise TypeError("validation step has an invalid type")
         if step.kind == "graph_delta":
-            return ValidationStepResult(
-                step_id=step.step_id,
-                kind=step.kind,
-                command_sha256=None,
-                exit_code=0,
-                duration_bucket="lt_1s",
-                stdout_sha256=None,
-                stderr_sha256=None,
-                result="passed",
-            )
+            # The graph delta is observed by Resolver from the tree; a
+            # document cannot report it as passed.
+            raise ValueError("graph_delta steps are observed, not executed")
         return await self._runner.execute(
             workspace_root=Path(workspace_root),
             step=step,
         )
 
-    async def calculate_graph_delta(
-        self,
-        *,
-        repository_snapshot_id: str,
-        transaction: TransactionResult,
-        remediation_plan: RemediationPlan,
-    ) -> GraphDelta:
-        changed_paths = tuple(sorted(transaction.changed_paths))
-        expected_paths = set(remediation_plan.expected_changed_paths)
-        unexpected = tuple(sorted(set(changed_paths) - expected_paths))
-        return GraphDelta(
-            before_snapshot_id=repository_snapshot_id,
-            after_worktree_digest=(transaction.worktree_digest),
-            changed_paths=changed_paths,
-            changed_package_boundaries=tuple(
-                sorted(remediation_plan.expected_package_boundaries)
-            ),
-            changed_contract_ids=tuple(sorted(remediation_plan.expected_contract_ids)),
-            changed_dependency_edges=tuple(
-                sorted(remediation_plan.expected_dependency_edges)
-            ),
-            unexpected_changed_paths=unexpected,
-        )
 
-    async def finalize_validation(
-        self,
-        *,
-        validation_plan_id: str,
-        step_results: tuple[ValidationStepResult, ...],
-        graph_delta: GraphDelta,
-    ) -> tuple[str, str | None, tuple[str, ...]]:
-        limitations = []
-        if graph_delta.unexpected_changed_paths:
-            limitations.append("graph delta contains unexpected changed paths")
-        failed = any(result.result != "passed" for result in step_results)
-        if failed or limitations:
-            return (
-                "failed",
-                None,
-                tuple(sorted(limitations)),
-            )
-        result_id = self._document.get("validation_result_id")
-        if not isinstance(result_id, str):
-            return (
-                "unavailable",
-                None,
-                ("SDK validation result identity is missing",),
-            )
-        return (
-            "passed",
-            result_id,
-            (),
-        )
+def _supplied_result_id(document: dict[str, object]) -> str | None:
+    if "validation_result_id" not in document:
+        return None
+    value = document["validation_result_id"]
+    return value if isinstance(value, str) else repr(value)
 
 
 def _parse_step(value: object) -> ValidationStep:

@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+from l9_debt_resolver.acquisition.subject import (
+    SUBJECT_KNOWLEDGE_MISMATCH,
+    SubjectBindingError,
+    correlation_target,
+)
 from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
+from l9_debt_resolver.sdk.errors import SnapshotMismatchError
 from l9_debt_resolver.sdk.protocol import (
     SDKKnowledgeProvider,
 )
@@ -30,10 +36,50 @@ class RepositoryCorrelationService:
             raise IncompleteEvidenceError(
                 "repository correlation requires a complete failed runtime log"
             )
-        snapshot = await self._SDK.open_repository_snapshot(
-            repository=bundle.repository,
-            revision=bundle.revision,
+        # The knowledge must describe what the failed job analysed. That is the
+        # host (the bundle's repository and revision) unless the job's own log
+        # declares a subject in another repository -- a central run scanning a
+        # consumer. A knowledge document for another repository without that
+        # declaration is refused by the provider, never bound to the host.
+        provenance = getattr(bundle.evidence, "artifact_provenance", None)
+        target = correlation_target(
+            host_repository=bundle.repository,
+            host_revision=bundle.revision,
+            redacted_log=bundle.redacted_log,
+            recorded_subject=(
+                provenance.get("subject") if isinstance(provenance, dict) else None
+            ),
         )
+        try:
+            snapshot = await self._SDK.open_repository_snapshot(
+                repository=target.repository,
+                revision=target.revision,
+            )
+        except SnapshotMismatchError as error:
+            # A declared subject turns any mismatch into "the knowledge is not
+            # that subject"; without one the provider's own reason stands.
+            if target.subject is None:
+                raise
+            raise SubjectBindingError(
+                SUBJECT_KNOWLEDGE_MISMATCH,
+                "the SDK knowledge does not describe the subject the failed log "
+                f"declares ({error})",
+            ) from error
+        absent = _supplies_no_knowledge(self._SDK)
+        declared_snapshot = target.subject.snapshot_id if target.subject else None
+        # An explicit absence of SDK evidence (`--no-sdk-evidence`) supplies
+        # no knowledge, so there is no snapshot to hold to the declared one.
+        # Supplied knowledge is held to it unchanged (FW-D7).
+        if (
+            not absent
+            and declared_snapshot is not None
+            and snapshot.snapshot_id != declared_snapshot
+        ):
+            raise SubjectBindingError(
+                SUBJECT_KNOWLEDGE_MISMATCH,
+                "the SDK knowledge snapshot is not the snapshot the failed log "
+                "declares",
+            )
         frames = extract_stack_frames(bundle.redacted_log)
         entities = await self._SDK.resolve_repository_entities(
             snapshot_id=snapshot.snapshot_id,
@@ -58,6 +104,10 @@ class RepositoryCorrelationService:
             frame for frame in frames if frame.path not in resolved_paths
         )
         limitations = set(snapshot.limitations)
+        # Nothing is bound when the evidence is absent, so no binding is claimed.
+        binding = None if absent else target.limitation()
+        if binding is not None:
+            limitations.add(binding)
         if not frames:
             limitations.add(
                 "no repository source locations were extracted from the failed log"
@@ -118,3 +168,17 @@ class RepositoryCorrelationService:
             ),
             limitations=tuple(sorted(limitations)),
         )
+
+
+def _supplies_no_knowledge(provider: object) -> bool:
+    """Whether the provider is the explicit absence of SDK evidence.
+
+    Recognised by what supplied it -- `cli.AbsentSDKKnowledge`, built only by
+    `build-feedback-event --no-sdk-evidence <reason>` -- never by snapshot
+    strings: a supplied knowledge document carries its producer's snapshot id
+    and limitations, and must still be held to the evaluated subject (FW-D7).
+    Imported here because `cli` imports this module.
+    """
+    from l9_debt_resolver.cli import AbsentSDKKnowledge
+
+    return isinstance(provider, AbsentSDKKnowledge)

@@ -5,6 +5,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from l9_debt_resolver.acquisition.subject import (
+    SUBJECT_EVIDENCE_MISSING,
+    SubjectBindingError,
+)
 from l9_debt_resolver.correlation.models import StackFrame
 
 from .errors import (
@@ -54,10 +58,17 @@ class DocumentSDKKnowledgeProvider:
         repository: str,
         revision: str,
     ) -> SDKSnapshot:
-        if (
-            self._snapshot.repository != repository
-            or self._snapshot.revision != revision
-        ):
+        if self._snapshot.repository != repository:
+            # Knowledge about another repository can only be bound through a
+            # subject the failed run itself declares; correlation asks for that
+            # subject when the run declares one. Reaching here means it did not.
+            raise SubjectBindingError(
+                SUBJECT_EVIDENCE_MISSING,
+                "SDK snapshot does not match repository revision: the knowledge "
+                "describes another repository and the failed run declares no "
+                "analysed subject in it",
+            )
+        if self._snapshot.revision != revision:
             raise SnapshotMismatchError(
                 "SDK snapshot does not match repository revision"
             )

@@ -1,0 +1,139 @@
+{
+  "SDK_version": "2.0.0",
+  "classifications": [
+    {
+      "finding_id": "fn_semgrep_2da4b400e6f28b1aa1ab9c81f5eaabb79566599a9d4aeb49e8d930fdd85629d2",
+      "mode": "advisory",
+      "policy_key": "actions.env-sourced-argv",
+      "policy_version": "4",
+      "resolution_status": "explicit",
+      "used_default": false
+    }
+  ],
+  "coverage": [
+    {
+      "files_analyzed": 86,
+      "files_considered": 86,
+      "limitations": [],
+      "provider_id": "semgrep",
+      "status": "complete"
+    }
+  ],
+  "evidence": [
+    {
+      "attributes": {
+        "identity_mapping_version": "1",
+        "identity_resolution_status": "explicit_mapping",
+        "metadata": {
+          "category": "security",
+          "confidence": "MEDIUM",
+          "cwe": [
+            "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+          ],
+          "impact": "MEDIUM",
+          "likelihood": "MEDIUM",
+          "owasp": [
+            "A01:2017 - Injection",
+            "A03:2021 - Injection",
+            "A05:2025 - Injection"
+          ],
+          "references": [
+            "https://stackoverflow.com/questions/3172470/actual-meaning-of-shell-true-in-subprocess",
+            "https://docs.python.org/3/library/subprocess.html",
+            "https://docs.python.org/3/library/shlex.html",
+            "https://semgrep.dev/docs/cheat-sheets/python-command-injection/"
+          ],
+          "technology": [
+            "python"
+          ],
+          "vulnerability_class": [
+            "Command Injection"
+          ]
+        },
+        "provider_severity": "ERROR"
+      },
+      "canonical_rule_id": "l9:semgrep:python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args",
+      "confidence": "unknown",
+      "evidence_id": "ev_semgrep_4c8a289628b74336ed0c35f7f78b2d633924fe05b9d3c77a4a16cc324f643c61",
+      "evidence_type": "static-analysis-match",
+      "identifiers": {
+        "semgrep_check_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args"
+      },
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 43,
+          "end_line": 74,
+          "normalized_path": ".github/actions/validate-bundle/validate.py",
+          "start_column": 36,
+          "start_line": 74
+        }
+      ],
+      "message": "Detected subprocess function 'run' with user controlled data. A malicious actor could leverage this to perform command injection. You may consider using 'shlex.quote()'.",
+      "provider_fingerprint": "requires login",
+      "provider_id": "semgrep",
+      "provider_rule_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args",
+      "provider_version": "1.186.0",
+      "severity": "high",
+      "snapshot_id": "e59d14cb153bb84a08267ff907baf1a95772092d"
+    }
+  ],
+  "findings": [
+    {
+      "attributes": {
+        "identity_resolution_status": "explicit_mapping",
+        "semgrep_check_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args"
+      },
+      "canonical_rule_id": "l9:semgrep:python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args",
+      "category": "security",
+      "confidence": "unknown",
+      "evidence_ids": [
+        "ev_semgrep_4c8a289628b74336ed0c35f7f78b2d633924fe05b9d3c77a4a16cc324f643c61"
+      ],
+      "finding_id": "fn_semgrep_2da4b400e6f28b1aa1ab9c81f5eaabb79566599a9d4aeb49e8d930fdd85629d2",
+      "fingerprint": "8faf22950acce99166044b62dc6ae011f31774c269ef07db7d152530efee4b34",
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 43,
+          "end_line": 74,
+          "normalized_path": ".github/actions/validate-bundle/validate.py",
+          "start_column": 36,
+          "start_line": 74
+        }
+      ],
+      "message": "Detected subprocess function 'run' with user controlled data. A malicious actor could leverage this to perform command injection. You may consider using 'shlex.quote()'.",
+      "provider_id": "semgrep",
+      "provider_rule_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args",
+      "severity": "high",
+      "snapshot_id": "e59d14cb153bb84a08267ff907baf1a95772092d"
+    }
+  ],
+  "generated_at": "2026-12-04T08:52:00Z",
+  "limitations": [],
+  "provider_failures": [],
+  "providers": [
+    {
+      "adapter_version": "1.0.0",
+      "mode": "execute",
+      "provider_id": "semgrep",
+      "provider_version": "1.186.0",
+      "required": false
+    }
+  ],
+  "schema": "l9.finding-bundle/v1",
+  "schema_version": "1.2.0",
+  "snapshot": {
+    "repository_root": ".",
+    "revision": "e59d14cb153bb84a08267ff907baf1a95772092d",
+    "snapshot_id": "e59d14cb153bb84a08267ff907baf1a95772092d"
+  },
+  "summary": {
+    "classification_count": 1,
+    "coverage_count": 1,
+    "evidence_count": 1,
+    "finding_count": 1,
+    "provider_count": 1,
+    "provider_failure_count": 0
+  }
+}

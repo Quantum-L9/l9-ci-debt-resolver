@@ -1,0 +1,130 @@
+{
+  "SDK_version": "2.0.0",
+  "classifications": [
+    {
+      "finding_id": "fn_semgrep_034e9b0c361015fac9f0e3da67694aae549823040baed888fe3bb41a6d63e616",
+      "mode": "advisory",
+      "policy_key": "hygiene.python.broad-except",
+      "policy_version": "4",
+      "resolution_status": "explicit",
+      "used_default": false
+    }
+  ],
+  "coverage": [
+    {
+      "files_analyzed": 918,
+      "files_considered": 919,
+      "limitations": [
+        "Semgrep report error: Timeout when running l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.transport.raw-execute-dict-contract on environment/program-execution/scripts/run_campaign.py:",
+        "Semgrep report error: Timeout when running python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args on environment/program-execution/scripts/run_campaign.py:",
+        "Semgrep report error: Timeout when running python.lang.security.audit.dangerous-system-call-tainted-env-args.dangerous-system-call-tainted-env-args on environment/program-execution/scripts/run_campaign.py:",
+        "incomplete analysis: rule l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.transport.raw-execute-dict-contract did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)",
+        "incomplete analysis: rule python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)",
+        "incomplete analysis: rule python.lang.security.audit.dangerous-system-call-tainted-env-args.dangerous-system-call-tainted-env-args did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)"
+      ],
+      "provider_id": "semgrep",
+      "status": "partial"
+    }
+  ],
+  "evidence": [
+    {
+      "attributes": {
+        "identity_mapping_version": null,
+        "identity_resolution_status": "trusted_metadata",
+        "metadata": {
+          "category": "correctness"
+        },
+        "provider_severity": "INFO"
+      },
+      "canonical_rule_id": "L9-PYTHON-BROAD-EXCEPT",
+      "confidence": "unknown",
+      "evidence_id": "ev_semgrep_5a4736f20eda0d435eff3a9e94965c073ba43474287ebf217196103c3b260343",
+      "evidence_type": "static-analysis-match",
+      "identifiers": {
+        "semgrep_check_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except"
+      },
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 61,
+          "end_line": 408,
+          "normalized_path": "ops/autonomy/swarm_role_gate.py",
+          "start_column": 5,
+          "start_line": 401
+        }
+      ],
+      "message": "Bare or overly broad except clause swallows unrelated errors. Catch a specific exception type.",
+      "provider_fingerprint": "requires login",
+      "provider_id": "semgrep",
+      "provider_rule_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except",
+      "provider_version": "1.186.0",
+      "severity": "informational",
+      "snapshot_id": "a5a0c85bccc5f7ccb57f19f18d6de759178b77c6"
+    }
+  ],
+  "findings": [
+    {
+      "attributes": {
+        "identity_resolution_status": "trusted_metadata",
+        "semgrep_check_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except"
+      },
+      "canonical_rule_id": "L9-PYTHON-BROAD-EXCEPT",
+      "category": "correctness",
+      "confidence": "unknown",
+      "evidence_ids": [
+        "ev_semgrep_5a4736f20eda0d435eff3a9e94965c073ba43474287ebf217196103c3b260343"
+      ],
+      "finding_id": "fn_semgrep_034e9b0c361015fac9f0e3da67694aae549823040baed888fe3bb41a6d63e616",
+      "fingerprint": "c08dc00cdf8b5765262e90db8892f0b91bb805902c69fc6d31fd9834a901a105",
+      "limitations": [],
+      "locations": [
+        {
+          "end_column": 61,
+          "end_line": 408,
+          "normalized_path": "ops/autonomy/swarm_role_gate.py",
+          "start_column": 5,
+          "start_line": 401
+        }
+      ],
+      "message": "Bare or overly broad except clause swallows unrelated errors. Catch a specific exception type.",
+      "provider_id": "semgrep",
+      "provider_rule_id": "l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.baseline.python.broad-except",
+      "severity": "informational",
+      "snapshot_id": "a5a0c85bccc5f7ccb57f19f18d6de759178b77c6"
+    }
+  ],
+  "generated_at": "2026-12-04T08:53:25Z",
+  "limitations": [
+    "Semgrep report error: Timeout when running l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.transport.raw-execute-dict-contract on environment/program-execution/scripts/run_campaign.py:",
+    "Semgrep report error: Timeout when running python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args on environment/program-execution/scripts/run_campaign.py:",
+    "Semgrep report error: Timeout when running python.lang.security.audit.dangerous-system-call-tainted-env-args.dangerous-system-call-tainted-env-args on environment/program-execution/scripts/run_campaign.py:",
+    "incomplete analysis: rule l9.runtime.sdk.source.l9_ci.rulesets.semgrep.python.l9.transport.raw-execute-dict-contract did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)",
+    "incomplete analysis: rule python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)",
+    "incomplete analysis: rule python.lang.security.audit.dangerous-system-call-tainted-env-args.dangerous-system-call-tainted-env-args did not finish on environment/program-execution/scripts/run_campaign.py (Timeout)"
+  ],
+  "provider_failures": [],
+  "providers": [
+    {
+      "adapter_version": "1.0.0",
+      "mode": "execute",
+      "provider_id": "semgrep",
+      "provider_version": "1.186.0",
+      "required": false
+    }
+  ],
+  "schema": "l9.finding-bundle/v1",
+  "schema_version": "1.2.0",
+  "snapshot": {
+    "repository_root": ".",
+    "revision": "a5a0c85bccc5f7ccb57f19f18d6de759178b77c6",
+    "snapshot_id": "a5a0c85bccc5f7ccb57f19f18d6de759178b77c6"
+  },
+  "summary": {
+    "classification_count": 1,
+    "coverage_count": 1,
+    "evidence_count": 1,
+    "finding_count": 1,
+    "provider_count": 1,
+    "provider_failure_count": 0
+  }
+}

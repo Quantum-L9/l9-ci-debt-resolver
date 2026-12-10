@@ -1,0 +1,18 @@
+{
+  "Nightly Quantum-L9/Cognitive.Engine.Graphs": {
+    "invocation": "2026-12-04T08:51:52.0088193Z Executing SDK command: [REDACTED:UNIX_PATH] semgrep run --language python --output [REDACTED:UNIX_PATH] --root [REDACTED:UNIX_PATH] --snapshot-id 7e7911e76e139d6c35d4d5e15c6190502327a753 --raw-output [REDACTED:UNIX_PATH] --identity-map [REDACTED:UNIX_PATH] --policy [REDACTED:UNIX_PATH] --waivers [REDACTED:UNIX_PATH] --repository Quantum-L9/Cognitive.Engine.Graphs --revision 7e7911e76e139d6c35d4d5e15c6190502327a753",
+    "job_id": "144932703045"
+  },
+  "Nightly Quantum-L9/Cursor-Governance": {
+    "invocation": "2026-12-04T08:53:25.5513135Z Executing SDK command: [REDACTED:UNIX_PATH] semgrep run --language python --output [REDACTED:UNIX_PATH] --root [REDACTED:UNIX_PATH] --snapshot-id a5a0c85bccc5f7ccb57f19f18d6de759178b77c6 --raw-output [REDACTED:UNIX_PATH] --identity-map [REDACTED:UNIX_PATH] --policy [REDACTED:UNIX_PATH] --waivers [REDACTED:UNIX_PATH] --repository Quantum-L9/Cursor-Governance --revision a5a0c85bccc5f7ccb57f19f18d6de759178b77c6",
+    "job_id": "144932703067"
+  },
+  "Nightly Quantum-L9/l9-ci-core": {
+    "invocation": "2026-12-04T08:52:00.1249130Z Executing SDK command: [REDACTED:UNIX_PATH] semgrep run --language python --output [REDACTED:UNIX_PATH] --root [REDACTED:UNIX_PATH] --snapshot-id e59d14cb153bb84a08267ff907baf1a95772092d --raw-output [REDACTED:UNIX_PATH] --identity-map [REDACTED:UNIX_PATH] --policy [REDACTED:UNIX_PATH] --waivers [REDACTED:UNIX_PATH] --repository Quantum-L9/l9-ci-core --revision e59d14cb153bb84a08267ff907baf1a95772092d",
+    "job_id": "144932703011"
+  },
+  "Nightly Quantum-L9/l9-ci-sdk": {
+    "invocation": "2026-12-04T08:51:49.2793951Z Executing SDK command: [REDACTED:UNIX_PATH] semgrep run --language python --output [REDACTED:UNIX_PATH] --root [REDACTED:UNIX_PATH] --snapshot-id e9407b71054eca7d2c1c2fdef9e63e6dbf268a02 --raw-output [REDACTED:UNIX_PATH] --identity-map [REDACTED:UNIX_PATH] --policy [REDACTED:UNIX_PATH] --waivers [REDACTED:UNIX_PATH] --repository Quantum-L9/l9-ci-sdk --revision e9407b71054eca7d2c1c2fdef9e63e6dbf268a02",
+    "job_id": "144932703055"
+  }
+}

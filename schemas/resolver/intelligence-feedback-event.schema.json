@@ -127,6 +127,41 @@
             "boolean",
             "null"
           ]
+        },
+        "mechanism": {
+          "description": "Optional. The gate failure mechanism: what made the CI gate fail, for example a code-scanning ratchet whose open-finding count rose. It is NOT the established root cause of the failure, and it is NOT the underlying findings (the SDK findings the gate counted) or their remediation owner. Those four stay separate (operator decision FW-D8). Emission is off by default: the resolver does not put this object on the wire until the consumer has confirmed it accepts it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "class",
+            "owner",
+            "evidence_ref"
+          ],
+          "properties": {
+            "class": {
+              "description": "Gate mechanism class, for example code_scanning_ratchet. The one cleartext mechanism value: the resolver emits only names from its closed set of gate mechanism classes, none of which names or encodes a repository, run, job, attempt, SHA or path.",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,99}$"
+            },
+            "owner": {
+              "description": "Owner of the gate mechanism (the repository or team that operates the gate), not the owner of the underlying findings and not the remediation owner. Never cleartext: the resolver emits a keyed pseudonym (mechanism_owner_ followed by 64 lowercase hex), keyed like repository_pseudonym, because a cleartext owner can name the subject repository and undo its pseudonym. Null when the gate owner is unknown.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "evidence_ref": {
+              "description": "Opaque reference to the evidence that shows the mechanism fired, for example a job and line coordinate. Never cleartext: the resolver emits a keyed pseudonym (mechanism_evidence_ followed by 64 lowercase hex), keyed like repository_pseudonym, because a run or job coordinate identifies the subject repository. Null when no reference is available.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 500
+            }
+          }
         }
       }
     },

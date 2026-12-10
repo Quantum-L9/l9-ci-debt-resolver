@@ -17,11 +17,15 @@ dependencies = [
 ]
 [project.optional-dependencies]
 dev = [
-  "mypy>=1.11,<2",
-  "pytest>=8.3,<9",
+  # Core toolchain lock value; see requirements-ci.txt and docs/specs/RES-MYPY-PIN.md.
+  "mypy==2.3.0",
+  "pytest>=9.0.3,<10",
   "pytest-cov>=5,<7",
-  "pytest-asyncio>=0.24,<1",
-  "ruff>=0.6,<1"
+  "pytest-asyncio>=0.24,<2",
+  "ruff>=0.6,<1",
+  # Type stubs `mypy src` needs (contracts/schema.py imports jsonschema), so the
+  # dev install that repo-setup performs is enough for repo-check to pass.
+  "types-jsonschema>=4.23,<5"
 ]
 [project.scripts]
 l9-debt-resolver = "l9_debt_resolver.cli:main"

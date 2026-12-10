@@ -12,13 +12,23 @@ from l9_debt_resolver.resolution.models import (
     ResolutionOutcome,
 )
 
+from .emission import (
+    DEFAULT_EMISSION_POLICY,
+    MECHANISM_CLASSES,
+    MECHANISM_FIELD,
+    FeedbackEmissionPolicy,
+    enforce_emission_policy,
+)
+from .errors import FeedbackPrivacyError
 from .identity import (
     feedback_event_id,
     idempotency_key,
+    mechanism_evidence_pseudonym,
+    mechanism_owner_pseudonym,
     repository_pseudonym,
     stable_hash,
 )
-from .models import FeedbackEvent
+from .models import FeedbackEvent, GateMechanism
 from .privacy import validate_feedback_event
 
 TERMINAL_EVENT_TYPES = {
@@ -63,6 +73,8 @@ def build_feedback_event(
     validation_duration_bucket: str,
     graph_delta_accepted: bool | None,
     remediation_plan_id: str | None,
+    emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
+    mechanism: GateMechanism | None = None,
 ) -> FeedbackEvent:
     classification = classification_trace
     event_type = TERMINAL_EVENT_TYPES.get(
@@ -74,6 +86,11 @@ def build_feedback_event(
         pseudonym_key=pseudonym_key,
     )
     observed = resolution_outcome.observed_failure_fingerprint
+    failure_mechanism = (
+        None
+        if mechanism is None
+        else _pseudonymised_mechanism(mechanism, pseudonym_key=pseudonym_key)
+    )
     identity_material = {
         "repository_pseudonym": repository_id,
         "failure_fingerprint": (classification.failure_fingerprint),
@@ -101,6 +118,11 @@ def build_feedback_event(
                 None
                 if observed is None
                 else observed != classification.failure_fingerprint
+            ),
+            **(
+                {}
+                if failure_mechanism is None
+                else {MECHANISM_FIELD: failure_mechanism}
             ),
         },
         resolution={
@@ -174,7 +196,39 @@ def build_feedback_event(
     )
     document = event.as_dict()
     validate_feedback_event(document)
+    enforce_emission_policy(document, emission_policy)
     return event
+
+
+def _pseudonymised_mechanism(
+    mechanism: GateMechanism,
+    *,
+    pseudonym_key: bytes,
+) -> dict[str, str | None]:
+    """The wire form of ``failure.mechanism`` (RES-MECH-PSEUDONYM).
+
+    ``owner`` and ``evidence_ref`` can name the subject repository or the run
+    that identifies it, so both leave only as keyed pseudonyms under the same
+    key as ``repository_pseudonym``. ``class`` stays cleartext because it must
+    come from the closed set ``MECHANISM_CLASSES``; anything else is refused,
+    never rewritten (L9-UNKNOWN-001).
+    """
+    if mechanism.mechanism_class not in MECHANISM_CLASSES:
+        raise FeedbackPrivacyError(
+            "failure.mechanism.class is not a known gate mechanism class: "
+            f"expected one of {sorted(MECHANISM_CLASSES)}"
+        )
+    return {
+        "class": mechanism.mechanism_class,
+        "owner": mechanism_owner_pseudonym(
+            owner=mechanism.owner,
+            pseudonym_key=pseudonym_key,
+        ),
+        "evidence_ref": mechanism_evidence_pseudonym(
+            evidence_ref=mechanism.evidence_ref,
+            pseudonym_key=pseudonym_key,
+        ),
+    }
 
 
 def _confidence_bucket(
