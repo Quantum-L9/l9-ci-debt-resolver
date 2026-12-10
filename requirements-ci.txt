@@ -11,5 +11,5 @@
 # blocking gate runs is the version the fleet measured
 # (docs/specs/RES-MYPY-PIN.md; tests/contracts/test_mypy_pin.py holds them equal).
 mypy==2.3.0
-types-PyYAML>=6.0,<7
+types-PyYAML>=6.0.12.20261122,<7
 types-jsonschema>=4.23,<5
