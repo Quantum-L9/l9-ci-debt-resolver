@@ -15,7 +15,9 @@ null provider status, as for an unreachable endpoint.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
+import json
 from pathlib import Path
 from typing import Any
 
@@ -137,3 +139,100 @@ async def test_persistent_socket_error_dead_letters_instead_of_escaping(
     assert outbox.pending() == ()
     stored = [outbox.get(path.stem) for path in tmp_path.glob("feedback_outbox_*.json")]
     assert [record.state for record in stored if record is not None] == ["dead_letter"]
+
+
+class _Accepted:
+    """A 201 response with a small JSON body."""
+
+    status = 201
+
+    def __enter__(self) -> _Accepted:
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+    def read(self, amt: int | None = None) -> bytes:
+        del amt
+        return b"{}"
+
+
+def _capturing_urlopen(first_error: BaseException, sent: list[Any]):
+    """Fail the first request with `first_error`, accept every later one."""
+
+    def fake(request: Any, timeout: float | None = None) -> _Accepted:
+        del timeout
+        sent.append(request)
+        if len(sent) == 1:
+            raise first_error
+        return _Accepted()
+
+    return fake
+
+
+def _assert_same_delivery(sent: list[Any], expected_event_id: str) -> None:
+    # Ingest de-duplicates on the event identity and the Idempotency-Key, so a
+    # retry must re-send the same event: same key, byte-identical body (same
+    # content hash), same feedback event id (R-24, L24 learning loop).
+    assert len(sent) == 2
+    first, retry = sent
+    assert first.get_header("Idempotency-key") == retry.get_header("Idempotency-key")
+    assert first.get_header("Idempotency-key") == event().idempotency_key
+    assert first.data == retry.data
+    assert (
+        hashlib.sha256(first.data).hexdigest() == hashlib.sha256(retry.data).hexdigest()
+    )
+    assert json.loads(first.data)["event_id"] == expected_event_id
+    assert json.loads(retry.data)["event_id"] == expected_event_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", UNWRAPPED_RESPONSE_ERRORS)
+async def test_retry_after_socket_error_resends_identical_event(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: BaseException,
+) -> None:
+    sent: list[Any] = []
+    monkeypatch.setattr(_URLOPEN, _capturing_urlopen(error, sent))
+    service = FeedbackDeliveryService(
+        outbox=FeedbackOutbox(directory=tmp_path),
+        transport=_transport(),
+        maximum_attempts=3,
+        initial_delay_seconds=0,
+        maximum_delay_seconds=0,
+    )
+    submitted = event()
+    receipt = await service.submit(submitted)
+    assert receipt.status == "delivered"
+    assert receipt.attempt_count == 2
+    assert receipt.provider_status == 201
+    _assert_same_delivery(sent, submitted.event_id)
+
+
+@pytest.mark.asyncio
+async def test_drained_retry_resends_identical_event(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # drain() reloads the record from the outbox on disk: the event must
+    # survive that round trip byte-for-byte.
+    sent: list[Any] = []
+    monkeypatch.setattr(
+        _URLOPEN,
+        _capturing_urlopen(ConnectionResetError(104, "reset"), sent),
+    )
+    outbox = FeedbackOutbox(directory=tmp_path)
+    submitted = event()
+    outbox.enqueue(submitted, now="2026-12-11T00:00:00Z")
+    service = FeedbackDeliveryService(
+        outbox=FeedbackOutbox(directory=tmp_path),
+        transport=_transport(),
+        maximum_attempts=3,
+        initial_delay_seconds=0,
+        maximum_delay_seconds=0,
+    )
+    (receipt,) = await service.drain()
+    assert receipt.status == "delivered"
+    assert receipt.attempt_count == 2
+    _assert_same_delivery(sent, submitted.event_id)

@@ -90,6 +90,17 @@ Paths:
 - **Nearest group.** `tests/resilience`, `tests/feedback` and
   `tests/activation/test_http_transports.py`: 189 passed. `ruff check`,
   `ruff format --check` and `mypy src` are clean.
+- **Idempotent retry (CTO R-24, L24 learning loop).** A delivery retried after
+  a socket error re-sends the same event: the same `Idempotency-Key`, a
+  byte-identical body (same SHA-256 content hash) and the same
+  `feedback_event_id`, so ingest de-duplicates instead of recording a second
+  event. Two tests cover this:
+  - `test_retry_after_socket_error_resends_identical_event` drives the
+    in-memory retry loop: one socket error, then a 201.
+  - `test_drained_retry_resends_identical_event` covers `drain()`, which
+    reloads the record from the outbox on disk.
+
+  Both pass, and no difference was found, so no product change was needed.
 - **Upstream owner.** The fix sits in the feedback HTTPS transport and touches
   only the paths named above.
 - **Checks.** Every check on the PR head is green (evidenced on the PR).
