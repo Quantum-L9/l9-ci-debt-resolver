@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -100,3 +101,13 @@ class HTTPSPRRepairTransport:
             ) from error
         except URLError as error:
             raise DelegationRetryableError("PR_Repair endpoint unavailable") from error
+        except (OSError, HTTPException) as error:
+            # urlopen wraps an OSError raised while sending the request in
+            # URLError, but not one raised by getresponse() (read timeout, peer
+            # reset, RemoteDisconnected) or while reading the body (timeout,
+            # IncompleteRead). Unclassified, they escaped the delegation retry
+            # policy with no dead letter (R-RES-DELEG-SOCKET).
+            # HTTPError and URLError are OSError subclasses handled above.
+            raise DelegationRetryableError(
+                "PR_Repair endpoint connection failed"
+            ) from error
