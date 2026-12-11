@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -190,4 +191,12 @@ class GitHubTransport:
                 f"GitHub returned HTTP {status}: {body}"
             ) from error
         except URLError as error:
+            raise RetrySignal(status=503) from error
+        except (OSError, HTTPException) as error:
+            # urlopen wraps an OSError raised while sending the request in
+            # URLError, but not one raised by getresponse() (read timeout, peer
+            # reset, RemoteDisconnected) or while reading the body (timeout,
+            # IncompleteRead). Unclassified, they bypassed with_retry and
+            # aborted acquisition (R-RES-ACQ-SOCKET). Mapped like URLError.
+            # HTTPError and URLError are OSError subclasses handled above.
             raise RetrySignal(status=503) from error
