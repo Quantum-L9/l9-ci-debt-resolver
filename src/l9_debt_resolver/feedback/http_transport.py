@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -120,6 +121,16 @@ class HTTPSFeedbackTransport:
             ) from error
         except URLError as error:
             raise RetryableDeliveryError("feedback endpoint is unavailable") from error
+        except (OSError, HTTPException) as error:
+            # urlopen wraps an OSError raised while sending the request in
+            # URLError, but not one raised by getresponse() (read timeout, peer
+            # reset, RemoteDisconnected) or while reading the body (timeout,
+            # IncompleteRead). Unclassified, they escaped the delivery retry
+            # policy and stranded the outbox record (R-RES-FEEDBACK-SOCKET).
+            # HTTPError and URLError are OSError subclasses handled above.
+            raise RetryableDeliveryError(
+                "feedback endpoint connection failed"
+            ) from error
 
 
 def _retry_after_seconds(
