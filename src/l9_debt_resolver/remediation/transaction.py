@@ -122,8 +122,15 @@ class WorkspaceTransaction:
     def rollback(self) -> None:
         if self._committed:
             return
-        errors = []
-        for original in self._originals.values():
+        # Every file is attempted even when an earlier restore fails, so the
+        # catch is broad by design (cleanup isolation). It is failure-preserving:
+        # a file whose restore failed keeps its original bytes here, so a later
+        # rollback() can still restore it, and each failure travels as the
+        # cause of the TransactionError, with its path, instead of being
+        # discarded.
+        errors: list[Exception] = []
+        failed: dict[Path, OriginalFile] = {}
+        for target, original in self._originals.items():
             try:
                 if original.existed:
                     _atomic_write(
@@ -133,10 +140,17 @@ class WorkspaceTransaction:
                 elif original.path.exists():
                     original.path.unlink()
             except Exception as error:
+                error.add_note(f"restoring {original.path} failed")
                 errors.append(error)
-        self._originals.clear()
+                failed[target] = original
+        self._originals = failed
         if errors:
-            raise TransactionError("workspace rollback was incomplete")
+            paths = ", ".join(
+                path.relative_to(self._root).as_posix() for path in sorted(failed)
+            )
+            raise TransactionError(
+                f"workspace rollback was incomplete: {paths}"
+            ) from ExceptionGroup("rollback restore failures", errors)
 
     def _resolve_target(self, path: str) -> Path:
         candidate = (self._root / path).resolve()
