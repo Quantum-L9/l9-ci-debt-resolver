@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "l9://resolver/owner-attribution/v1",
+  "title": "L9 Resolver Owner Attribution",
+  "description": "Who owns a CI failure, attributed from an authoritative producer record rather than from a job log. v1 has one rule: an authoritatively selected test that Core's Analyze receipt records as not collected (omission) is a Core tool defect owned by Quantum-L9/l9-ci-core at the receipt's core_sha.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "attribution_id",
+    "rule",
+    "category",
+    "owner",
+    "subject",
+    "source",
+    "missing_count",
+    "missing_sample",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "l9.owner-attribution/v1"
+    },
+    "attribution_id": {
+      "type": "string",
+      "pattern": "^attribution_[0-9a-f]{64}$"
+    },
+    "rule": {
+      "const": "core_receipt_authoritative_omission"
+    },
+    "category": {
+      "const": "core_tool_defect"
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "revision"],
+      "properties": {
+        "repository": {
+          "const": "Quantum-L9/l9-ci-core"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "revision"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "sha256", "run_id", "run_attempt"],
+      "properties": {
+        "schema": {
+          "const": "l9.core-analyze-receipt/v4"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "run_attempt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "missing_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "missing_sample": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "maxItems": 50
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "uniqueItems": true
+    }
+  }
+}

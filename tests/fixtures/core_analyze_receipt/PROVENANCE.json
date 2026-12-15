@@ -1,0 +1,44 @@
+{
+  "description": "Genuine l9.core-analyze-receipt/v4 receipts, byte-identical to the l9-core-analyze-receipt.json file inside the named GitHub Actions artifact (downloaded with gh api repos/<artifact_repository>/actions/artifacts/<artifact_id>/zip). Not edited. Negative cases derived from them in tests/ownership/test_core_receipt_attribution.py are labeled as derived there.",
+  "fixtures": [
+    {
+      "file": "omitted.cursor-governance-49619495557-1.json",
+      "sha256": "080489db98bd5a0fe256886c8a323750355fdeb7ce9b779eac167c30ad66b1eb",
+      "artifact_repository": "Quantum-L9/Cursor-Governance",
+      "artifact_name": "l9-core-analyze-receipt-49619495557-1-org-semgrep",
+      "artifact_id": 16917688761,
+      "run_id": 49619495557,
+      "run_attempt": 1,
+      "subject_repository": "Quantum-L9/Cursor-Governance",
+      "tested_revision": "36bce1ab200442ce9302a196e6e05eed3bf94a61",
+      "core_sha": "26eefb366afb5391f254a967f65c99c68ade215f",
+      "case": "authoritative scoped selection, one selected test not collected (CI-CONVERGENCE W1 red run; corrected by l9-ci-core #621)"
+    },
+    {
+      "file": "unscoped.cursor-governance-49634596707-1.json",
+      "sha256": "c5d2abc7cdb5243e07d35703fe81e74c8ae2fc755c52cb3c14c484d740aee790",
+      "artifact_repository": "Quantum-L9/Cursor-Governance",
+      "artifact_name": "l9-core-analyze-receipt-49634596707-1-org-semgrep",
+      "artifact_id": 16922764241,
+      "run_id": 49634596707,
+      "run_attempt": 1,
+      "subject_repository": "Quantum-L9/Cursor-Governance",
+      "tested_revision": "4cbcaabc90cf9508b8bfcd82fb5eb72ac7288496",
+      "core_sha": "368a3337b64f35ddd4841439a81e709fd1abeb8f",
+      "case": "full, unscoped run whose collection is incomplete (not an authoritative selection)"
+    },
+    {
+      "file": "empty.cursor-governance-49626344945-1.json",
+      "sha256": "36abfcca610f80328a6d6d471cb7157718d4b159502610cd3484cea57b6c8f63",
+      "artifact_repository": "Quantum-L9/Cursor-Governance",
+      "artifact_name": "l9-core-analyze-receipt-49626344945-1-org-semgrep",
+      "artifact_id": 16921710245,
+      "run_id": 49626344945,
+      "run_attempt": 1,
+      "subject_repository": "Quantum-L9/Cursor-Governance",
+      "tested_revision": "f66c3b9eccbc657b968e5587fd30a14bf72a2914",
+      "core_sha": "a96f998dbbc85383ba90707e2a85b4bf2f10e261",
+      "case": "authoritative empty selection: verdict pass with nothing run (Core #588)"
+    }
+  ]
+}
