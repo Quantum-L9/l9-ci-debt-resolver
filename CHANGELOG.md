@@ -4,6 +4,26 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 `## X.Y.Z - YYYY-MM-DD` section, read by Core's release engine
 (`Quantum-L9/l9-ci-core` `tools/l9_release`).
 
+## Unreleased
+
+Merged after 0.7.0 and not yet released. Undated, so Core's release engine
+does not treat it as a release section; the next release dates it.
+
+### Added
+
+- **Core tool defects are attributed to Core from Core's own Analyze receipt
+  (CI-CONVERGENCE CI-B05, ADR-RESOLVER-029).**
+  `l9_debt_resolver.ownership.attribute_core_receipt` reads an
+  `l9.core-analyze-receipt/v4` and emits an `l9.owner-attribution/v1` record
+  (`category: core_tool_defect`, owner `Quantum-L9/l9-ci-core` at the
+  receipt's `core_sha`, subject at the tested revision). It does this only
+  when an authoritatively selected, scoped test was not collected and the
+  omission gate failed. Anything else is not attributed, and nothing is
+  inferred from a job log. It is witnessed by the genuine Cursor-Governance
+  run 49619495557 receipt (Core `26eefb36`), with genuine unscoped and
+  empty-selection receipts as negatives. This is attribution only: no
+  root-cause classification, and nothing becomes blocking.
+
 ## 0.7.0 - 2026-12-11
 
 First tagged release. No `vX.Y.Z` tag existed before this one, so this section
