@@ -33,3 +33,13 @@ Core tested (`tested_revision`), not the run's `head_sha`.
 - This is attribution, not root-cause classification. Classification still
   requires current SDK knowledge for the subject revision (ADR-RESOLVER-009,
   ADR-RESOLVER-011) and is not performed or implied. Nothing becomes blocking.
+
+## Entry point (2026-12-16)
+
+`l9-debt-resolver attribute-core-receipt <receipt.json> [--output PATH]` is the
+consumer entry point. It emits the record `attribute_core_receipt` produces,
+validated against `schemas/resolver/owner-attribution.schema.json`. A receipt
+that supports no attribution writes nothing and says so on stderr (exit 0); a
+receipt the adapter cannot read exits non-zero. The intended first consumer is
+Core's PR-path receipt listener (l9-ci-core M130 seam 2), which records the
+attribution in shadow; nothing in this repository consumes it.
