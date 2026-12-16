@@ -1,4 +1,4 @@
-"""RES-REF-ADVANCE-3: the feedback workflow pins a resolver with #95, #98, #99, #105, #113.
+"""RES-REF-ADVANCE-3: the feedback workflow pins a resolver with the required merges.
 
 `.github/workflows/resolver-feedback.yml` runs the resolver at `RESOLVER_REF`. That
 commit must contain the merges of #95 (RES-SUBJECT-UNBOUND), #98 (RES-MECH-PSEUDONYM:
