@@ -59,3 +59,13 @@ not.
 
 Until one of those happens, the delegation code stays in place and reports
 itself unavailable — which is accurate, and cheaper to reverse than a deletion.
+
+## Decision taken (2026-12-16)
+
+Exit 1 is taken: `PR_Repair` becomes the bounded proposer
+([ADR-RESOLVER-030](architecture/ADRs/ADR-RESOLVER-030-pr-repair-becomes-the-bounded-proposer.md)).
+The transition is staged. `PR_Repair` first implements the request -> proposal
+path with its push path still off; one round trip is then proven; only after its
+executor, verification and push path are removed does `delegation_status` move to
+`supported`. Until then this repository keeps reporting delegation
+`unsupported` and its transports inert, as above.
