@@ -1,8 +1,26 @@
 {
-  "captured_at": "2026-12-09T02:20:41Z",
-  "captured_by": "RES-REF-ADVANCE-2 (GitHub REST, gh api)",
+  "captured_at": "2026-12-16T00:56:56Z",
+  "captured_by": "RES-REF-ADVANCE-3 (GitHub REST, gh api)",
   "compare": {
     "858d42f50f9eee8810a5b4a639501ea27fd3c1da": {
+      "105": {
+        "ahead_by": 0,
+        "base": "6789371fcee721e193a1a85a13b307dc9be85bdd",
+        "behind_by": 12,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/6789371fcee721e193a1a85a13b307dc9be85bdd...858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "head": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "merge_base_commit": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "status": "behind"
+      },
+      "113": {
+        "ahead_by": 0,
+        "base": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "behind_by": 17,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484...858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "head": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "merge_base_commit": "858d42f50f9eee8810a5b4a639501ea27fd3c1da",
+        "status": "behind"
+      },
       "95": {
         "ahead_by": 0,
         "base": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
@@ -31,7 +49,72 @@
         "status": "behind"
       }
     },
+    "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484": {
+      "105": {
+        "ahead_by": 5,
+        "base": "6789371fcee721e193a1a85a13b307dc9be85bdd",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/6789371fcee721e193a1a85a13b307dc9be85bdd...dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "head": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "merge_base_commit": "6789371fcee721e193a1a85a13b307dc9be85bdd",
+        "status": "ahead"
+      },
+      "113": {
+        "ahead_by": 0,
+        "base": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484...dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "head": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "merge_base_commit": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "status": "identical"
+      },
+      "95": {
+        "ahead_by": 16,
+        "base": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/fdc2913204ac50a1aee4f19fe3c1245d6f328714...dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "head": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "merge_base_commit": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
+        "status": "ahead"
+      },
+      "98": {
+        "ahead_by": 14,
+        "base": "c41a6f35b77929c01611b34956b4a97683b9e495",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/c41a6f35b77929c01611b34956b4a97683b9e495...dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "head": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "merge_base_commit": "c41a6f35b77929c01611b34956b4a97683b9e495",
+        "status": "ahead"
+      },
+      "99": {
+        "ahead_by": 13,
+        "base": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "behind_by": 0,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/f09920887e5ecd4200d6f91fb86c3846cf57d2db...dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "head": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "merge_base_commit": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "status": "ahead"
+      }
+    },
     "f09920887e5ecd4200d6f91fb86c3846cf57d2db": {
+      "105": {
+        "ahead_by": 0,
+        "base": "6789371fcee721e193a1a85a13b307dc9be85bdd",
+        "behind_by": 8,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/6789371fcee721e193a1a85a13b307dc9be85bdd...f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "head": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "merge_base_commit": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "status": "behind"
+      },
+      "113": {
+        "ahead_by": 0,
+        "base": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+        "behind_by": 13,
+        "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/compare/dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484...f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "head": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "merge_base_commit": "f09920887e5ecd4200d6f91fb86c3846cf57d2db",
+        "status": "behind"
+      },
       "95": {
         "ahead_by": 3,
         "base": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",
@@ -63,6 +146,18 @@
   },
   "repository": "Quantum-L9/l9-ci-debt-resolver",
   "required_pulls": {
+    "105": {
+      "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/105 merge_commit_sha",
+      "merge_commit_sha": "6789371fcee721e193a1a85a13b307dc9be85bdd",
+      "merged_at": "2026-12-11T04:57:14Z",
+      "title": "fix(feedback): classify unwrapped socket errors as retryable delivery failures (R-RES-FEEDBACK-SOCKET)"
+    },
+    "113": {
+      "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/113 merge_commit_sha",
+      "merge_commit_sha": "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484",
+      "merged_at": "2026-12-15T21:15:48Z",
+      "title": "feat(ownership): attribute Core tool defects to Core from Core's Analyze receipt (CI-B05)"
+    },
     "95": {
       "evidence": "GET repos/Quantum-L9/l9-ci-debt-resolver/pulls/95 merge_commit_sha",
       "merge_commit_sha": "fdc2913204ac50a1aee4f19fe3c1245d6f328714",

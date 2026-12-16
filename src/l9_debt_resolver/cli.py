@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import json
 import os
+import sys
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from .feedback.observation import observed_failure_outcome
 from .feedback.outbox import FeedbackOutbox
 from .feedback.privacy import validate_feedback_event
 from .feedback.protocol import FeedbackTransport
+from .ownership import attribute_core_receipt
 from .providers.github.provider import (
     GitHubActionsProvider,
 )
@@ -370,6 +372,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional checkout root for resolver-side entity and test context.",
     )
     knowledge.add_argument("--output", type=Path)
+
+    attribution = commands.add_parser(
+        "attribute-core-receipt",
+        help=(
+            "Read one l9.core-analyze-receipt/v4 and emit the l9.owner-attribution/v1 "
+            "record it supports (ADR-RESOLVER-029). Writes nothing, and says so on "
+            "stderr, when the receipt supports no attribution."
+        ),
+    )
+    attribution.add_argument("receipt", type=Path)
+    attribution.add_argument("--output", type=Path)
 
     correlate = commands.add_parser("correlate-classify")
     correlate.add_argument(
@@ -751,6 +764,33 @@ def main() -> int:
             )
         else:
             emit(document)
+        return 0
+    if arguments.command == "attribute-core-receipt":
+        try:
+            attributed = attribute_core_receipt(arguments.receipt.read_bytes())
+        except ValueError as error:
+            raise SystemExit(f"attribute-core-receipt: {error}") from error
+        if attributed is None:
+            # Not an error: the receipt is valid and simply supports no Core-owner
+            # attribution, so the failure keeps the owner the pipeline gives it.
+            print(
+                "attribute-core-receipt: no attribution "
+                "(rule core_receipt_authoritative_omission does not apply)",
+                file=sys.stderr,
+            )
+            return 0
+        record = attributed.as_dict()
+        SchemaValidator(schema_root() / "owner-attribution.schema.json").validate(
+            record
+        )
+        if arguments.output:
+            arguments.output.parent.mkdir(parents=True, exist_ok=True)
+            arguments.output.write_text(
+                json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        else:
+            emit(record)
         return 0
     if arguments.command == "build-feedback-event":
         key = os.environ.get(arguments.pseudonym_key_environment, "")

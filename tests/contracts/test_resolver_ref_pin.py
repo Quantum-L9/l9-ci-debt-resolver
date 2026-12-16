@@ -1,8 +1,9 @@
-"""RES-REF-ADVANCE-2: the feedback workflow pins a resolver with #95, #98 and #99.
+"""RES-REF-ADVANCE-3: the feedback workflow pins a resolver with the required merges.
 
 `.github/workflows/resolver-feedback.yml` runs the resolver at `RESOLVER_REF`. That
 commit must contain the merges of #95 (RES-SUBJECT-UNBOUND), #98 (RES-MECH-PSEUDONYM:
-the drain-path privacy validation and mechanism pseudonyms) and #99 (RES-MYPY-PIN).
+the drain-path privacy validation and mechanism pseudonyms), #99 (RES-MYPY-PIN),
+#105 (R-RES-FEEDBACK-SOCKET) and #113 (CI-B05, Core receipt owner attribution).
 
 CI checks out with `fetch --depth=1`, so there is no history to ask git. Ancestry comes
 from a recorded fixture of GitHub REST `compare/<merge>...<ref>` results, captured with
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "resolver-feedback.yml"
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "resolver_ref_ancestry.json"
 
-REQUIRED_PULLS = ("95", "98", "99")
+REQUIRED_PULLS = ("95", "98", "99", "105", "113")
+PREVIOUS_PIN = "f09920887e5ecd4200d6f91fb86c3846cf57d2db"
 OLD_PIN = "858d42f50f9eee8810a5b4a639501ea27fd3c1da"
 
 
@@ -66,7 +68,7 @@ def _missing_merges(ref: str) -> list[str]:
     return missing
 
 
-def test_the_fixture_names_the_merge_commits_of_95_98_and_99() -> None:
+def test_the_fixture_names_the_merge_commits_of_the_required_pulls() -> None:
     pulls = _fixture()["required_pulls"]
     assert set(pulls) == set(REQUIRED_PULLS)
     for number, record in pulls.items():
@@ -80,7 +82,7 @@ def test_resolver_ref_is_a_full_sha_with_recorded_ancestry() -> None:
     )
 
 
-def test_resolver_ref_contains_the_merges_of_95_98_and_99() -> None:
+def test_resolver_ref_contains_the_required_merges() -> None:
     ref = _resolver_ref()
     missing = _missing_merges(ref)
     assert missing == [], f"RESOLVER_REF {ref} lacks the merges of #{missing}"
@@ -89,6 +91,11 @@ def test_resolver_ref_contains_the_merges_of_95_98_and_99() -> None:
 def test_known_bad_the_old_pin_lacks_98_and_99() -> None:
     missing = _missing_merges(OLD_PIN)
     assert "98" in missing and "99" in missing, missing
+
+
+def test_known_bad_the_previous_pin_lacks_105_and_113() -> None:
+    missing = _missing_merges(PREVIOUS_PIN)
+    assert missing == ["105", "113"], missing
 
 
 @pytest.mark.parametrize("number", REQUIRED_PULLS)
