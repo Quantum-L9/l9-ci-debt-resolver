@@ -1,0 +1,19 @@
+{
+  "description": "Byte-identical copies of the l9-observability-core schemas the failure-class mapping declaration conforms to (its ADR-0001, Quantum-L9/l9-observability-core#37). The owner stays authoritative; a change upstream is a re-copy with a new revision and digest, never an edit here.",
+  "schemas": [
+    {
+      "file": "failure-class-mapping.schema.json",
+      "owner": "Quantum-L9/l9-observability-core",
+      "source_path": "schemas/v1/failure-class-mapping.schema.json",
+      "source_revision": "297f51829a4eb2a1cd72dcd85219915b6cfafad0",
+      "sha256": "90503b6a1123fb2d8142babd44129166380daccb2deee41fabd79d62a76bf477"
+    },
+    {
+      "file": "definitions.schema.json",
+      "owner": "Quantum-L9/l9-observability-core",
+      "source_path": "schemas/v1/definitions.schema.json",
+      "source_revision": "297f51829a4eb2a1cd72dcd85219915b6cfafad0",
+      "sha256": "bc02c3e67eca6faeda4a9505496990f39e577bcf32ccc38cbec635923b083576"
+    }
+  ]
+}

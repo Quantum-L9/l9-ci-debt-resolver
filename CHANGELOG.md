@@ -23,6 +23,24 @@ does not treat it as a release section; the next release dates it.
   run 49619495557 receipt (Core `26eefb36`), with genuine unscoped and
   empty-selection receipts as negatives. This is attribution only: no
   root-cause classification, and nothing becomes blocking.
+- **`attribute-core-receipt` CLI entry point** for that attribution: it
+  writes the record validated against `owner-attribution.schema.json`, writes
+  nothing (and says so) when the receipt supports no attribution, and fails
+  closed on an unreadable receipt.
+- **Classification categories declare a total mapping into the constellation
+  failure vocabulary.** `l9_debt_resolver.classification.failure_class`
+  declares an `l9.observability.failure-class-mapping.v1` document mapping
+  every `l9.ci-failure-classification/v1` category to an l9-observability-core
+  `FailureClass` (its ADR-0001). A declaration only; no artifact changes.
+
+### Changed
+
+- **The feedback workflow runs the resolver at `dfe813bc`** (RES-REF-ADVANCE-3),
+  so Core's nightly feedback and the Intelligence listener get #105 and #113.
+- **ADR-RESOLVER-030: `PR_Repair` becomes the bounded proposer** (exit 1 of
+  `docs/repair-authority-v0.1.md`), staged. Delegation still reports
+  `unsupported` until `PR_Repair` drops its executor after one proven round
+  trip.
 
 ## 0.7.0 - 2026-12-11
 
