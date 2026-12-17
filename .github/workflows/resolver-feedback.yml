@@ -32,6 +32,16 @@ on:
         required: false
         type: number
         default: 1
+      resolver_revision:
+        description: >-
+          The exact 40-hex resolver commit to run: the same revision the caller
+          names in its `uses:` ref for this workflow. Inside a called workflow
+          the github context is the caller's, so the resolver revision is an
+          explicit input, never a github-context revision read here. Callers
+          pin it through Core's binding engine (class workflow-ref), which
+          moves the `uses:` ref and this input together.
+        required: true
+        type: string
     secrets:
       L9_FEEDBACK_TOKEN:
         required: true
@@ -46,27 +56,54 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # Pin to the resolver commit that carries this workflow. Bump both together.
+      # The oldest resolver this workflow may run. The revision itself comes from
+      # the caller (inputs.resolver_revision); it must descend from this floor.
       # dfe813bc is main's merge of #113 (CI-B05: Core tool defects attributed to
       # Core from the Analyze receipt). It contains #105's merge 6789371
       # (R-RES-FEEDBACK-SOCKET: unwrapped socket errors are retryable delivery
       # failures), #106/#107/#111, and everything the previous pin f0992088
       # carried (#95, #98, #99). tests/contracts/test_resolver_ref_pin.py holds this
-      # ref to the merges of #95, #98, #99, #105 and #113.
-      RESOLVER_REF: "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484"
+      # floor to the merges of #95, #98, #99, #105 and #113.
+      RESOLVER_FLOOR: "dfe813bc3b2ea2ae793a8009abc1d1f05fc8c484"
     steps:
+      # An empty or abbreviated value would let the checkout fall back to a
+      # branch default, so it fails closed.
+      - name: Require the resolver revision
+        env:
+          RESOLVER_REVISION: ${{ inputs.resolver_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RESOLVER_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "resolver_revision is not an exact commit SHA: '$RESOLVER_REVISION'" >&2
+            exit 2
+          }
+
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
 
-      - name: Check out resolver at the pinned revision
+      - name: Check out resolver at the caller's revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: Quantum-L9/l9-ci-debt-resolver
-          ref: ${{ env.RESOLVER_REF }}
+          ref: ${{ inputs.resolver_revision }}
           path: .resolver-src
+          # Full history, so the floor's ancestry can be proven below.
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Require the resolver revision to contain the floor
+        env:
+          RESOLVER_REVISION: ${{ inputs.resolver_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C .resolver-src merge-base --is-ancestor "$RESOLVER_FLOOR" "$RESOLVER_REVISION" || {
+            echo "resolver_revision $RESOLVER_REVISION does not contain the floor $RESOLVER_FLOOR" >&2
+            exit 2
+          }
 
       - name: Install resolver
         run: |
