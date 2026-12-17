@@ -35,6 +35,15 @@ does not treat it as a release section; the next release dates it.
 
 ### Changed
 
+- **The feedback workflow runs the caller's `resolver_revision`** (CI-MESH,
+  docs/specs/CI-MESH-RESOLVER-REVISION.md). The hard-coded `RESOLVER_REF` is
+  gone: `resolver-feedback.yml` now takes a required `resolver_revision` input
+  (a full 40-hex SHA, the same commit the caller's `uses:` ref names), checks
+  it out, and refuses one that does not descend from `RESOLVER_FLOOR`
+  (`dfe813bc`, the previous pin). Callers pin the pair through Core's binding
+  engine (class `workflow-ref`), so it advances without hand edits. Breaking
+  for callers that move their `uses:` ref past this change: they must pass the
+  input.
 - **The feedback workflow runs the resolver at `dfe813bc`** (RES-REF-ADVANCE-3),
   so Core's nightly feedback and the Intelligence listener get #105 and #113.
 - **ADR-RESOLVER-030: `PR_Repair` becomes the bounded proposer** (exit 1 of

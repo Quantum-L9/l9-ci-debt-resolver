@@ -39,10 +39,11 @@ REPOSITORY = "Quantum-L9/example"
 RUN_ID = "46599440005"
 HEAD_SHA = "5ea41a6b" + "0" * 32
 USABLE_IF = "steps.acquire.outputs.usable == 'true'"
-# The build-feedback-event flags of the resolver at the workflow's RESOLVER_REF
-# (0e392ae, the merge of #86). The workflow installs that revision, not this
-# checkout, so a flag outside this set fails at argument parsing on every real
-# run. Advance it together with RESOLVER_REF.
+# The build-feedback-event flags of the resolver at the workflow's floor
+# (RESOLVER_FLOOR; the set was captured at 0e392ae, the merge of #86). The
+# workflow installs the caller's resolver_revision, which descends from the
+# floor, not this checkout, so a flag outside this set fails at argument
+# parsing on a real run. Advance it together with RESOLVER_FLOOR.
 PINNED_BUILD_FLAGS = {
     "--evidence-bundle",
     "--SDK-knowledge",
