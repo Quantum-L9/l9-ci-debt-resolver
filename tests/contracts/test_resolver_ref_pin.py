@@ -100,9 +100,11 @@ def test_the_floor_is_enforced_against_the_checked_out_revision() -> None:
         in floor["run"]
     )
     assert "exit 2" in floor["run"]
-    assert _index("Check out resolver at the caller's revision") < _index(
-        "Require the resolver revision to contain the floor"
-    ) < _index("Install resolver")
+    assert (
+        _index("Check out resolver at the caller's revision")
+        < _index("Require the resolver revision to contain the floor")
+        < _index("Install resolver")
+    )
 
 
 def _is_ancestor(record: dict[str, Any], merge: str) -> bool:
