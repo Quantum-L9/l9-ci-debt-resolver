@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Supersede stale PR validations only. Each main push keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -24,8 +29,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[dev]'
-          python -m pip install -r requirements-ci.txt
+          python -m pip install -e '.[dev]' -r requirements-ci.txt
       - name: Validate schemas
         run: |
           python - <<'PY'
