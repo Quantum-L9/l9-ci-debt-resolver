@@ -72,7 +72,7 @@ class RemoteResolutionService:
         ResolutionOutcome,
     ]:
         classification = classification_trace
-        attempt_number = self._ledger.next_attempt(classification.failure_fingerprint)
+        attempt_number = self._ledger.count(classification.failure_fingerprint) + 1
         branch = deterministic_branch_name(
             failure_fingerprint=(classification.failure_fingerprint),
             attempt_number=attempt_number,
@@ -96,6 +96,14 @@ class RemoteResolutionService:
                 observed_at=utc_now(),
                 metadata={"changed_paths": list(expected_changed_paths)},
             )
+        )
+        # Bind the authorized attempt to actual target bytes, never plan IDs.
+        edits = await repository_adapter.retry_edits(expected_changed_paths)
+        self._ledger.next_attempt(
+            classification.failure_fingerprint,
+            expected_number=attempt_number,
+            repository=repository,
+            edits=edits,
         )
         await repository_adapter.create_branch(branch)
         operations.append(

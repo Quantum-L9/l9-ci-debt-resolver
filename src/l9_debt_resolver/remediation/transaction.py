@@ -6,6 +6,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from l9_debt_resolver.retry_guard import claim, state_root
+
 from .errors import (
     PatchBoundError,
     PatchPreconditionError,
@@ -101,6 +103,33 @@ class WorkspaceTransaction:
         total_lines = sum(change.changed_line_count for change in changes)
         if total_lines > self._bounds.maximum_changed_lines:
             raise PatchBoundError("remediation exceeds changed-line limit")
+        # All preconditions and bounds have passed. IDs, log churn and unrelated
+        # file content cannot turn the same guarded replacement into a new edit.
+        scope = os.environ.get("L9_RESOLVER_REPOSITORY", str(self._root)).casefold()
+        edits: list[object] = []
+        for target, updated in staged.items():
+            before = self._originals[target].content.splitlines(keepends=True)
+            after = updated.splitlines(keepends=True)
+            while before and after and before[-1] == after[-1]:
+                before.pop()
+                after.pop()
+            start = 0
+            while (
+                start < min(len(before), len(after)) and before[start] == after[start]
+            ):
+                start += 1
+            if before[start:] or after[start:]:
+                edits.append(
+                    (
+                        target.relative_to(self._root).as_posix(),
+                        hashlib.sha256(b"".join(before[start:])).hexdigest(),
+                        hashlib.sha256(b"".join(after[start:])).hexdigest(),
+                    )
+                )
+        if not edits or not claim(
+            state_root(self._root) / "resolver-local", scope, edits
+        ):
+            raise PatchPreconditionError("repeated_or_empty_remediation")
         try:
             for target, updated in staged.items():
                 _atomic_write(target, updated)
