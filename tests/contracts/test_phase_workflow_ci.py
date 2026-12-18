@@ -4,6 +4,11 @@ Each phase workflow installs its toolchain in one pip resolution and supersedes
 stale pull-request validations, while every main push keeps its own run. Neither
 change may cost a gate: the triggers, the validation steps, the coverage floor and
 the job identity are held here so an efficiency edit cannot quietly weaken them.
+
+Amended (RES-CI-DEDUP): every main push ran the identical full suite, with the
+identical install and coverage floor, in all seven workflows. It now runs once,
+in RESOLVER-P0 Foundation, the full-suite owner. Every other gate stays in every
+workflow, and the owner keeps its condition and its 85% floor.
 """
 
 from __future__ import annotations
@@ -33,17 +38,21 @@ CONCURRENCY_GROUP = (
 )
 CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 INSTALL = "python -m pip install -e '.[dev]' -r requirements-ci.txt"
+FULL_SUITE_OWNER = "phase-0-foundation.yml"
+FULL_SUITE = (
+    "pytest --cov=l9_debt_resolver --cov-report=term-missing --cov-fail-under=85"
+)
 GATE_STEPS = (
     "Checkout",
     "Set up Python",
     "Install",
     "Validate schemas",
     "Phase tests",
-    "Full suite",
     "Ruff",
     "Mypy",
     "Capabilities",
 )
+OWNER_GATE_STEPS = (*GATE_STEPS[:5], "Full suite", *GATE_STEPS[5:])
 
 
 def _workflow(name: str) -> dict[Any, Any]:
@@ -89,10 +98,13 @@ def test_every_gate_and_trigger_is_retained(name: str) -> None:
     assert workflow[True] == {"pull_request": None, "push": {"branches": ["main"]}}
     assert list(workflow["jobs"]) == ["validate"]
     steps = _steps(name)
-    assert tuple(steps) == GATE_STEPS
-    full = steps["Full suite"]
-    assert full["if"] == "github.event_name != 'pull_request'"
-    assert "--cov-fail-under=85" in str(full["run"])
+    if name == FULL_SUITE_OWNER:
+        assert tuple(steps) == OWNER_GATE_STEPS
+        full = steps["Full suite"]
+        assert full["if"] == "github.event_name != 'pull_request'"
+        assert str(full["run"]) == FULL_SUITE
+    else:
+        assert tuple(steps) == GATE_STEPS
     assert str(steps["Ruff"]["run"]) == "ruff check ."
     assert str(steps["Mypy"]["run"]) == "mypy src"
     assert str(steps["Capabilities"]["run"]) == "l9-debt-resolver capabilities"
@@ -114,3 +126,16 @@ def test_concurrency_groups_are_unique_per_workflow_and_change() -> None:
     assert render(a, "pull_request", 7, 1) != render(b, "pull_request", 7, 1)
     pushes = {render(a, "push", None, 101), render(a, "push", None, 102)}
     assert len(pushes) == 2, "every main push keeps its own run"
+
+
+def test_every_main_push_runs_the_full_suite_exactly_once() -> None:
+    """One owner runs the full suite; no other phase repeats or drops it."""
+    runners = [
+        name
+        for name in PHASE_WORKFLOWS
+        if any("--cov=" in str(step.get("run", "")) for step in _steps(name).values())
+    ]
+    assert runners == [FULL_SUITE_OWNER]
+    owner = _workflow(FULL_SUITE_OWNER)
+    assert owner[True] == {"pull_request": None, "push": {"branches": ["main"]}}
+    assert "paths" not in str(owner[True])
