@@ -1,0 +1,52 @@
+# RES-CI-DEDUP: every main push runs the full suite once, in RESOLVER-P0
+
+Campaign: CI constellation patch waves 2–5 (Wave 2, deduplicated). Lane RES-CI-DEDUP.
+Amends the RES-CI-EFFICIENCY contract held by `tests/contracts/test_phase_workflow_ci.py`.
+Base: `main` `c597f1e5` (#116, RES-CI-EFFICIENCY). Change: PR #117 commit `13f6d71`.
+
+## Acceptance
+
+**Accepted by the repository owner on 2026-12-19.** The decision was recorded in the CI-constellation working session that cleared the GAR merge blockers. It accepts the amended contract below in place of RES-CI-EFFICIENCY's rule that every phase workflow keeps a `Full suite` step.
+
+## Context (main c597f1e)
+
+- The seven RESOLVER-P0..P6 phase workflows each ran `Full suite` on every main push. Each used the same command, `pytest --cov=l9_debt_resolver --cov-report=term-missing --cov-fail-under=85`.
+- Each run had the same install (`python -m pip install -e '.[dev]' -r requirements-ci.txt`), Python 3.11, runner (`ubuntu-latest`) and triggers (`pull_request`, `push` to `main`, no path filters).
+- So one main push ran the same verification seven times. The step was already skipped on pull requests (`if: github.event_name != 'pull_request'`).
+
+An earlier candidate kept all seven steps and added a cross-workflow receipt protocol to skip six of them. That protocol was a script, an artifact upload, `actions: read`, and GitHub API polling. GAR rejected it as a second receipt-reuse mechanism beside l9-ci-core's (Core AGENTS.md §76). This change removes the duplicated work instead.
+
+## Decision
+
+- RESOLVER-P0 Foundation (`.github/workflows/phase-0-foundation.yml`) is the sole full-suite owner. It keeps `Full suite` with its condition and exact command.
+- RESOLVER-P1..P6 drop their duplicate `Full suite` step. Each keeps its own checkout, Python setup, install, schema validation, phase tests, Ruff, Mypy and capabilities gates.
+- No permission, token, artifact, script or network call is added.
+
+## Amended contract (what the test still pins)
+
+`tests/contracts/test_phase_workflow_ci.py`:
+
+- **Unchanged:**
+  - the seven workflows exist;
+  - each has one-resolution install and PR-only cancellation;
+  - each keeps its triggers and its single `validate` job identity;
+  - each keeps Ruff (`ruff check .`), Mypy (`mypy src`) and Capabilities (`l9-debt-resolver capabilities`);
+  - no `continue-on-error`.
+- **Owner:** `phase-0-foundation.yml` steps equal `OWNER_GATE_STEPS`, which is `GATE_STEPS` plus `Full suite` after `Phase tests`. `Full suite` keeps `if: github.event_name != 'pull_request'` and the exact 85% command (`FULL_SUITE`).
+- **Others:** P1..P6 steps equal `GATE_STEPS` (no `Full suite`).
+- **New invariant:** `test_every_main_push_runs_the_full_suite_exactly_once`. Exactly one phase workflow runs a `--cov=` suite, it is P0, and P0's trigger has no path filter.
+
+## Evidence
+
+- **Local:** `tests/contracts/test_phase_workflow_ci.py`, 24 passed on the change. The new invariant fails against `main`'s workflows, which is the negative control: seven runners where one is expected.
+- **actionlint:** no findings on the changed workflows.
+- **PR #117 head `8d06fb9`:** all seven `validate` jobs green, for example [P0](https://github.com/Quantum-L9/l9-ci-debt-resolver/actions/runs/50412676012/job/155542811976). Pull-request runs do not exercise the push-only step. The first main push after merge is the live proof that P0 alone runs it.
+- **Same pattern in l9-ci-debt-lsp:** PR #129, LSP-CI-DEDUP, with P3 as owner.
+
+## Trade-off
+
+A full-suite failure on a main push turns one workflow red instead of seven. The suite, environment and floor are identical, so no verification is lost.
+
+## Rollback
+
+Revert the RES-CI-DEDUP commit. That restores the step in P1..P6 and the original contract test together.

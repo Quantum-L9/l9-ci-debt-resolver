@@ -5,10 +5,11 @@ stale pull-request validations, while every main push keeps its own run. Neither
 change may cost a gate: the triggers, the validation steps, the coverage floor and
 the job identity are held here so an efficiency edit cannot quietly weaken them.
 
-Amended (RES-CI-DEDUP): every main push ran the identical full suite, with the
-identical install and coverage floor, in all seven workflows. It now runs once,
-in RESOLVER-P0 Foundation, the full-suite owner. Every other gate stays in every
-workflow, and the owner keeps its condition and its 85% floor.
+Amended (RES-CI-DEDUP, accepted by the repository owner 2026-12-19; see
+docs/specs/RES-CI-DEDUP.md): every main push ran the identical full suite, with
+the identical install and coverage floor, in all seven workflows. It now runs
+once, in RESOLVER-P0 Foundation, the full-suite owner. Every other gate stays in
+every workflow, and the owner keeps its condition and its 85% floor.
 """
 
 from __future__ import annotations
