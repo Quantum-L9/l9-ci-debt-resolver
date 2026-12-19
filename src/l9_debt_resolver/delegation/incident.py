@@ -1,4 +1,9 @@
-"""Opt-in, pseudonymous observations from already classified failed jobs."""
+"""Opt-in, pseudonymous observations from already classified failed jobs.
+
+Emits ``l9.incident-observation/v1``
+(schemas/resolver/incident-observation.schema.json), owned by this repository
+together with its HMAC identity scheme (ADR-RESOLVER-031).
+"""
 
 import hashlib
 import hmac
@@ -8,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from l9_debt_resolver.acquisition.evidence_bundle import build_evidence_bundle
+from l9_debt_resolver.contracts.schema import SchemaValidator, schema_root
 from l9_debt_resolver.correlation.models import EvidenceBundle
 from l9_debt_resolver.feedback.identity import repository_pseudonym
 from l9_debt_resolver.runtime.correlation_service import ResolverCorrelationRuntime
@@ -15,6 +21,9 @@ from l9_debt_resolver.sdk.protocol import SDKKnowledgeProvider
 
 from .identity import request_id, stable_hash
 from .privacy import validate_request
+
+OBSERVATION_CONTRACT = "l9.incident-observation/v1"
+OBSERVATION_SCHEMA = "incident-observation.schema.json"
 
 
 async def observe(
@@ -123,7 +132,7 @@ async def observe(
         ).hexdigest()
 
     row = {
-        "version": "observation-v1",
+        "schema_version": OBSERVATION_CONTRACT,
         "repo": repo,
         "expires": request["expires_at"],
         "snapshot": ctx["snapshot_id_hash"],
@@ -147,4 +156,6 @@ async def observe(
             ],
         ),
     }
-    return {**row, "mac": tag("observation-v1", row)}
+    observation = {**row, "mac": tag("observation-v1", row)}
+    SchemaValidator(schema_root() / OBSERVATION_SCHEMA).validate(observation)
+    return observation
