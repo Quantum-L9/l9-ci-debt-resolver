@@ -1,0 +1,41 @@
+{
+  "evidence": {
+    "artifact_provenance": {
+      "retrieval_id": "retrieval_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "retrieved_at": "2026-07-18T00:00:00Z",
+      "source": "github_actions_job_log"
+    },
+    "authority_class": "RUNTIME_LOG",
+    "conclusion": "failure",
+    "evidence_id": "evidence_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "failed_command": "make verify",
+    "job_id": "200",
+    "job_name": "unit",
+    "limitations": [],
+    "log_completeness": "complete",
+    "log_sha256": "9cc77919cb418263d749ac83270da5c7ac2cce55d31a9c458802277c51d78d05",
+    "log_size_bytes": 75,
+    "observed_at": "2026-07-18T00:00:00Z",
+    "provider": "github_actions",
+    "run_id": "100",
+    "schema_version": "l9.ci-run-evidence/v1"
+  },
+  "failed_job": {
+    "completed_at": null,
+    "conclusion": "failure",
+    "failed_steps": [],
+    "job_id": "200",
+    "labels": [],
+    "name": "unit",
+    "provider": "github_actions",
+    "run_id": "100",
+    "runner_name": null,
+    "schema_version": "l9.failed-job/v1",
+    "started_at": null,
+    "status": "completed"
+  },
+  "redacted_log": "File \"src/mod.py\", line 3\nAssertionError: legacy default rejected\n1 failed\n",
+  "repository": "Quantum-L9/example",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": "l9.evidence-bundle/v1"
+}
