@@ -393,8 +393,10 @@ Neither command is run by a workflow, and neither changes
 
 ```bash
 # Build a request and its l9.incident-observation/v1 (ADR-RESOLVER-031).
-# Needs L9_FEEDBACK_PSEUDONYM_KEY, L9_INCIDENT_OBSERVATION_KEY and
-# L9_PR_REPAIR_PATH_TOKEN_KEY (each >= 32 bytes).
+# Reads three environment variables, each at least 32 bytes:
+#   L9_FEEDBACK_PSEUDONYM_KEY
+#   L9_INCIDENT_OBSERVATION_KEY
+#   L9_PR_REPAIR_PATH_TOKEN_KEY
 l9-debt-resolver observe-incident \
   --evidence-bundle evidence-bundle.json \
   --SDK-knowledge sdk-knowledge.json \
