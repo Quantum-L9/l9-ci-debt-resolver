@@ -89,6 +89,32 @@ class GitRepository:
                 f"actual={sorted(actual)}"
             )
 
+    async def retry_edits(self, paths: tuple[str, ...]) -> list[object]:
+        """Exclude hunk offsets, commit metadata and unchanged context."""
+        edits: list[object] = []
+        for relative in sorted(set(paths)):
+            target = (self._root / relative).resolve(strict=True)
+            path = target.relative_to(self._root).as_posix()
+            diff = await self._run(
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--unified=0",
+                "HEAD",
+                "--",
+                path,
+            )
+            lines = diff.stdout.splitlines()
+            delta = [line for line in lines if line.startswith(("+", "-"))]
+            if delta:
+                edits.append((path, delta))
+            else:
+                # New untracked files and binary changes have no textual hunk.
+                edits.append((path, hashlib.sha256(target.read_bytes()).hexdigest()))
+        return edits
+
     async def create_branch(
         self,
         branch: str,

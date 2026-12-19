@@ -39,6 +39,7 @@ ownership:
     - repeated-failure detection
     - terminal-state handling
     - corpus-safe resolver events
+    - incident observation contract (l9.incident-observation/v1, ADR-RESOLVER-031)
   does_not_own:
     - scanner-native parsing
     - canonical SDK schema ownership
