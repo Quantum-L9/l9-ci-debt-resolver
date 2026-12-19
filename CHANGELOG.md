@@ -27,6 +27,17 @@ does not treat it as a release section; the next release dates it.
   writes the record validated against `owner-attribution.schema.json`, writes
   nothing (and says so) when the receipt supports no attribution, and fails
   closed on an unreadable receipt.
+- **`observe-incident` and `accept-proposal` CLI entry points.** Opt-in
+  callers of code that had none: `observe-incident` builds an
+  `l9.pr-repair-request/v1` and its `l9.incident-observation/v1`
+  (ADR-RESOLVER-031), and `accept-proposal` verifies a signed
+  `l9.pr-repair-proposal/v1` against the stored request and writes the
+  `l9.remediation-plan/v1` it converts to (ADR-RESOLVER-028). Keys come from
+  environment variables only. No workflow runs either, nothing is applied to
+  a workspace, and `PR_Repair_delegation` stays `false`.
+- **Direct tests for the repeated-edit guard** (`retry_guard`): restart,
+  racing threads and processes, scope independence, and the pinned limitation
+  that an edit differing only in whitespace is a different claim.
 - **Classification categories declare a total mapping into the constellation
   failure vocabulary.** `l9_debt_resolver.classification.failure_class`
   declares an `l9.observability.failure-class-mapping.v1` document mapping
