@@ -1,0 +1,4 @@
+# Reviewed false positive (2026-12-19): generic-api-key read two adjacent
+# environment variable NAMES in a README comment as a key and its value. No
+# value was ever written; the line was reworded in b8e3137. History-only.
+422280d30a76825cc215a00fd3eb6f536dfae629:README.md:generic-api-key:396
