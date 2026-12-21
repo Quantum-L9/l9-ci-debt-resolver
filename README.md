@@ -386,6 +386,45 @@ PR_Repair does not receive raw logs, source files, repository paths, patches or
 diffs, credentials, repository owner or name, branch or commit data, or
 developer identity.
 
+### Opt-in commands
+
+Neither command is run by a workflow, and neither changes
+`PR_Repair_delegation: false`. Keys come from environment variables only.
+
+```bash
+# Build a request and its l9.incident-observation/v1 (ADR-RESOLVER-031).
+# Reads three environment variables, each at least 32 bytes:
+#   L9_FEEDBACK_PSEUDONYM_KEY
+#   L9_INCIDENT_OBSERVATION_KEY
+#   L9_PR_REPAIR_PATH_TOKEN_KEY
+l9-debt-resolver observe-incident \
+  --evidence-bundle evidence-bundle.json \
+  --SDK-knowledge sdk-knowledge.json \
+  --allowed-path src/mod.py \
+  --error-signature "AssertionError: legacy default rejected" \
+  --request-output request.json \
+  --output observation.json
+
+# Verify a signed proposal against that request and write the remediation
+# plan it converts to. Needs L9_PR_REPAIR_CALLBACK_KEY and
+# L9_PR_REPAIR_PATH_TOKEN_KEY. Applies nothing to the workspace.
+l9-debt-resolver accept-proposal \
+  --request request.json \
+  --proposal proposal.json \
+  --evidence-bundle evidence-bundle.json \
+  --SDK-knowledge sdk-knowledge.json \
+  --allowed-path src/mod.py \
+  --workspace /path/to/repository \
+  --validation-plan-id validation-plan-1 \
+  --ledger delegation-ledger/ \
+  --nonce-ledger callback-nonces.json \
+  --output remediation-plan.json
+```
+
+`accept-proposal` stops at the accepted plan. The plan is unapproved, so
+`remediate-offline` refuses it for an `approval_required` classification until
+an approval is attached.
+
 ### Authority remains with Resolver
 
 PR_Repair cannot mutate a repository, execute validation, push a branch,

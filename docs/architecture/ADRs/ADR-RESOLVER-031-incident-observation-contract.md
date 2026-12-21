@@ -54,3 +54,16 @@ No raw log, error text, path, token or command leaves the resolver.
   - the shared pseudonym domain and key epoch across participating repositories;
   - an authorized trusted caller.
 - `tests/delegation/test_incident_observation.py` holds the contract (schema conformance, the exact MAC construction, no raw evidence) and the refusals (key rules, expiry, truncated log, foreign request, pre-contract format).
+
+## Amendment 2026-12-19: an opt-in CLI caller
+
+This amends the first consequence above. The decision, the contract and the identity scheme are unchanged.
+
+- `l9-debt-resolver observe-incident` now calls `observe`. It builds a fresh `l9.pr-repair-request/v1` with `build_pr_repair_request` from one evidence bundle and SDK knowledge document, and writes the request and its observation. A refusal writes neither.
+- The module remains dormant in workflows. No workflow and no runtime path calls the command; an operator has to run it.
+- Keys are read only from environment variables, never from flags: `L9_FEEDBACK_PSEUDONYM_KEY` (repository pseudonym), `L9_INCIDENT_OBSERVATION_KEY` (observation) and `L9_PR_REPAIR_PATH_TOKEN_KEY` (path tokens). A missing or short key fails closed.
+- These remain operator-owned and unprovisioned:
+  - the observation key;
+  - the shared pseudonym domain and key epoch across participating repositories;
+  - a trusted workflow caller.
+- `tests/delegation/test_delegation_cli.py` holds the command: the request and observation it writes, the missing-key and refusal paths, and that a refusal leaves no partial output.

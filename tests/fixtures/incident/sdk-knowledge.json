@@ -1,0 +1,34 @@
+{
+  "contracts": [
+    {
+      "contract_id": "shared-v2",
+      "kind": "api",
+      "subject_entity_ids": [
+        "entity-mod"
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "end_line": 20,
+      "entity_id": "entity-mod",
+      "kind": "function",
+      "path": "src/mod.py",
+      "start_line": 1
+    }
+  ],
+  "findings": [],
+  "repository": "Quantum-L9/example",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": "l9.sdk-knowledge-document/v1",
+  "snapshot": {
+    "capability_profile": [
+      "python"
+    ],
+    "limitations": [],
+    "repository": "Quantum-L9/example",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "snapshot_id": "snapshot-incident-fixture"
+  },
+  "tests": []
+}
