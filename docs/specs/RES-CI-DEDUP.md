@@ -50,3 +50,29 @@ A full-suite failure on a main push turns one workflow red instead of seven. The
 ## Rollback
 
 Revert the RES-CI-DEDUP commit. That restores the step in P1..P6 and the original contract test together.
+
+## Amendment 2026-12-21 — L6 single ownership, TEST-NIGHTLY
+
+l9-ci-core campaign CI-SELECTIVE-REUSE-01, lane L6 (one verification owner per
+obligation per event), with two founder decisions (2026-12-21): TEST-NIGHTLY (no
+test phase on a pull request, the merge queue or a push, the whole suite nightly),
+and that the rule covers each repository's own local workflows. It supersedes the
+"every other gate stays in every workflow" clause above.
+
+| Obligation | Before | Owner now |
+|---|---|---|
+| Schema validation (`schemas/resolver/*.json`, Draft 2020-12) | 7 identical inline steps, PR + push | `Repo.mk` `repo-validate` → `scripts/validate_resolver_schemas.py`: Core's required check on a PR into main; `L9 Lint and Test` `make validate` on push, dispatch and a PR into another base |
+| `l9-debt-resolver capabilities` | 7 steps | `repo-validate`, same two owners |
+| `ruff check .`, `mypy src` | 7 phase steps + `l9-lint-test.yml` (ruff, format, advisory mypy) | `repo-check` (ruff check, ruff format --check, `mypy src`; a failure fails), same two owners |
+| Full suite with the 85% floor | P0 on every push | `repo-test`, which Core's `nightly-full-suite.yml` runs each night |
+| Phase tests | 7 workflows, PR + push | the same 7 workflows, on dispatch and a PR into another base; nightly, every phase test runs inside `repo-test` |
+
+Unchanged: the seven workflows, their names, single `validate` job, install line
+and concurrency. `RESOLVER-P1 Live Log Acquisition` is untouched. The contract
+`tests/contracts/test_phase_workflow_ci.py` now pins this ownership
+(`test_every_retired_phase_gate_has_one_owner_in_the_contract`,
+`test_the_coverage_floor_has_one_owner`,
+`test_lint_and_test_runs_the_contract_only_where_core_does_not`).
+Local evidence (2026-12-21): `make setup`, `make validate`, `make check` pass on a
+fresh `.venv`; the contract test passes (26). The 85% command passed in P0 on
+main's last three pushes (2bb85f22, c597f1e5, 97643b39).

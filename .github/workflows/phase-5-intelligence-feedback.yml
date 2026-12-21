@@ -2,9 +2,7 @@ name: RESOLVER-P5 Intelligence Feedback
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +14,13 @@ concurrency:
 
 jobs:
   validate:
+    # L6 / TEST-NIGHTLY (2026-12-21): schemas, ruff, mypy and capabilities are
+    # Repo.mk repo-validate/repo-check, run by Core's required check on every
+    # pull request into main and by L9 Lint and Test on push. This workflow
+    # keeps its phase tests, which run nightly and on a pull request into
+    # another base (Core's nightly full suite runs them all).
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -30,22 +35,5 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[dev]' -r requirements-ci.txt
-      - name: Validate schemas
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          from jsonschema import Draft202012Validator
-          for path in sorted(Path("schemas/resolver").glob("*.json")):
-              schema = json.loads(path.read_text(encoding="utf-8"))
-              Draft202012Validator.check_schema(schema)
-              print(path)
-          PY
       - name: Phase tests
         run: pytest tests/feedback tests/privacy tests/resilience
-      - name: Ruff
-        run: ruff check .
-      - name: Mypy
-        run: mypy src
-      - name: Capabilities
-        run: l9-debt-resolver capabilities
