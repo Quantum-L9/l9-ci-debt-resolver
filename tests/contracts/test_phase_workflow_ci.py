@@ -1,5 +1,13 @@
 """RES-CI-EFFICIENCY: the seven RESOLVER-P0..P6 phase workflows.
 
+Amended (L6 / TEST-NIGHTLY, l9-ci-core CI-SELECTIVE-REUSE-01, founder decisions
+2026-12-21; docs/specs/RES-CI-DEDUP.md amendment): each obligation has one
+owner. Schemas, capabilities, ruff and mypy are the contract's (Repo.mk
+repo-validate / repo-check), run by Core's required check on a pull request into
+main and by L9 Lint and Test elsewhere; the 85% floor is repo-test's, run by
+Core's nightly full suite. A phase workflow keeps its phase tests, nightly and
+on a pull request into another base.
+
 Each phase workflow installs its toolchain in one pip resolution and supersedes
 stale pull-request validations, while every main push keeps its own run. Neither
 change may cost a gate: the triggers, the validation steps, the coverage floor and
@@ -39,21 +47,26 @@ CONCURRENCY_GROUP = (
 )
 CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 INSTALL = "python -m pip install -e '.[dev]' -r requirements-ci.txt"
-FULL_SUITE_OWNER = "phase-0-foundation.yml"
-FULL_SUITE = (
-    "pytest --cov=l9_debt_resolver --cov-report=term-missing --cov-fail-under=85"
+# L6 / TEST-NIGHTLY (2026-12-21): a phase workflow runs its phase tests nightly
+# and on a pull request into another base; Core's required check owns every
+# pull request into main.
+TEST_EVENTS = (
+    "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || "
+    "(github.event_name == 'pull_request' && github.base_ref != "
+    "github.event.repository.default_branch)"
 )
-GATE_STEPS = (
-    "Checkout",
-    "Set up Python",
-    "Install",
-    "Validate schemas",
-    "Phase tests",
-    "Ruff",
-    "Mypy",
-    "Capabilities",
+CORE_ABSENT = (
+    "github.event_name == 'push' || github.event_name == 'workflow_dispatch' || "
+    "(github.event_name == 'pull_request' && github.base_ref != "
+    "github.event.repository.default_branch)"
 )
-OWNER_GATE_STEPS = (*GATE_STEPS[:5], "Full suite", *GATE_STEPS[5:])
+LOCAL_TESTS = (
+    "github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' "
+    "&& github.base_ref != github.event.repository.default_branch)"
+)
+GATE_STEPS = ("Checkout", "Set up Python", "Install", "Phase tests")
+REPO_MK = ROOT / "Repo.mk"
+LINT_TEST = WORKFLOWS / "l9-lint-test.yml"
 
 
 def _workflow(name: str) -> dict[Any, Any]:
@@ -93,23 +106,57 @@ def test_install_is_one_resolution_of_both_pin_sources(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", PHASE_WORKFLOWS)
-def test_every_gate_and_trigger_is_retained(name: str) -> None:
+def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
     workflow = _workflow(name)
     # `on` parses as True under YAML 1.1.
-    assert workflow[True] == {"pull_request": None, "push": {"branches": ["main"]}}
+    assert workflow[True] == {"pull_request": None, "workflow_dispatch": None}
     assert list(workflow["jobs"]) == ["validate"]
-    steps = _steps(name)
-    if name == FULL_SUITE_OWNER:
-        assert tuple(steps) == OWNER_GATE_STEPS
-        full = steps["Full suite"]
-        assert full["if"] == "github.event_name != 'pull_request'"
-        assert str(full["run"]) == FULL_SUITE
-    else:
-        assert tuple(steps) == GATE_STEPS
-    assert str(steps["Ruff"]["run"]) == "ruff check ."
-    assert str(steps["Mypy"]["run"]) == "mypy src"
-    assert str(steps["Capabilities"]["run"]) == "l9-debt-resolver capabilities"
+    assert workflow["jobs"]["validate"]["if"] == TEST_EVENTS
+    assert tuple(_steps(name)) == GATE_STEPS
+    assert str(_steps(name)["Phase tests"]["run"]).startswith("pytest tests/")
     assert "continue-on-error" not in str(workflow)
+
+
+def _recipe(target: str) -> list[str]:
+    lines = REPO_MK.read_text(encoding="utf-8").splitlines()
+    head = next(i for i, line in enumerate(lines) if line.startswith(f"{target}:"))
+    body: list[str] = []
+    for line in lines[head + 1 :]:
+        if not line.startswith("\t"):
+            break
+        body.append(line.strip().lstrip("@"))
+    return body
+
+
+def test_every_retired_phase_gate_has_one_owner_in_the_contract() -> None:
+    """L6: schemas, capabilities, ruff and mypy left the seven workflows only
+    because the contract runs them, once, in Core's required check."""
+    assert "python scripts/validate_resolver_schemas.py" in _recipe("repo-validate")
+    assert "l9-debt-resolver capabilities" in _recipe("repo-validate")
+    check = _recipe("repo-check")
+    assert "ruff check ." in check
+    assert "ruff format --check ." in check
+    assert any(line.startswith("mypy src") for line in check)
+
+
+def test_the_coverage_floor_has_one_owner() -> None:
+    """The 85% floor moved from RESOLVER-P0's push run to repo-test, which
+    Core's nightly full suite runs; no phase workflow repeats it."""
+    assert _recipe("repo-test") == [
+        "pytest -q --cov=l9_debt_resolver --cov-report=term-missing --cov-fail-under=85"
+    ]
+    for name in PHASE_WORKFLOWS:
+        assert "--cov" not in (WORKFLOWS / name).read_text(encoding="utf-8"), name
+
+
+def test_lint_and_test_runs_the_contract_only_where_core_does_not() -> None:
+    workflow: dict[Any, Any] = yaml.safe_load(LINT_TEST.read_text(encoding="utf-8"))
+    lint = workflow["jobs"]["lint"]
+    assert lint["if"] == CORE_ABSENT
+    runs = [str(step.get("run", "")).strip() for step in lint["steps"]]
+    assert runs[-3:] == ["make setup", "make validate", "make check"]
+    assert workflow["jobs"]["test"]["if"] == LOCAL_TESTS
+    assert "continue-on-error" not in str(lint)
 
 
 def test_concurrency_groups_are_unique_per_workflow_and_change() -> None:
@@ -127,16 +174,3 @@ def test_concurrency_groups_are_unique_per_workflow_and_change() -> None:
     assert render(a, "pull_request", 7, 1) != render(b, "pull_request", 7, 1)
     pushes = {render(a, "push", None, 101), render(a, "push", None, 102)}
     assert len(pushes) == 2, "every main push keeps its own run"
-
-
-def test_every_main_push_runs_the_full_suite_exactly_once() -> None:
-    """One owner runs the full suite; no other phase repeats or drops it."""
-    runners = [
-        name
-        for name in PHASE_WORKFLOWS
-        if any("--cov=" in str(step.get("run", "")) for step in _steps(name).values())
-    ]
-    assert runners == [FULL_SUITE_OWNER]
-    owner = _workflow(FULL_SUITE_OWNER)
-    assert owner[True] == {"pull_request": None, "push": {"branches": ["main"]}}
-    assert "paths" not in str(owner[True])
