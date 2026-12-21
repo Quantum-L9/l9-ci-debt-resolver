@@ -65,7 +65,7 @@ and that the rule covers each repository's own local workflows. It supersedes th
 | `l9-debt-resolver capabilities` | 7 steps | `repo-validate`, same two owners |
 | `ruff check .`, `mypy src` | 7 phase steps + `l9-lint-test.yml` (ruff, format, advisory mypy) | `repo-check` (ruff check, ruff format --check, `mypy src`; a failure fails), same two owners |
 | Full suite with the 85% floor | P0 on every push | `repo-test`, which Core's `nightly-full-suite.yml` runs each night |
-| Phase tests | 7 workflows, PR + push | the same 7 workflows, on schedule-free dispatch and a PR into another base; nightly, every phase test runs inside `repo-test` |
+| Phase tests | 7 workflows, PR + push | the same 7 workflows, on dispatch and a PR into another base; nightly, every phase test runs inside `repo-test` |
 
 Unchanged: the seven workflows, their names, single `validate` job, install line
 and concurrency. `RESOLVER-P1 Live Log Acquisition` is untouched. The contract
