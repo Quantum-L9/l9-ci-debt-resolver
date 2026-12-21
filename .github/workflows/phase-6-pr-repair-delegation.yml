@@ -8,10 +8,6 @@ on:
         description: "l9-pr-repair ref the round-trip witness runs against"
         required: false
         default: main
-      intelligence_ref:
-        description: "l9-ci-debt-intelligence ref for the optional U3 grouping step (empty: skipped)"
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -70,14 +66,6 @@ jobs:
           ref: ${{ inputs.pr_repair_ref }}
           path: .witness/l9-pr-repair
           persist-credentials: false
-      - name: Checkout l9-ci-debt-intelligence
-        if: inputs.intelligence_ref != ''
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-        with:
-          repository: Quantum-L9/l9-ci-debt-intelligence
-          ref: ${{ inputs.intelligence_ref }}
-          path: .witness/l9-ci-debt-intelligence
-          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
@@ -87,9 +75,6 @@ jobs:
           python -m pip install --only-binary :all: "uv==0.12.10"
           uv sync --locked
           (cd .witness/l9-pr-repair && uv sync --locked --no-build)
-          if [ -d .witness/l9-ci-debt-intelligence ]; then
-            (cd .witness/l9-ci-debt-intelligence && uv sync --locked)
-          fi
       - name: Round-trip witness
         env:
           RESOLVER_REVISION: ${{ github.sha }}
@@ -99,9 +84,6 @@ jobs:
           export PR_REPAIR_REVISION
           export RESOLVER_CLI="uv run --no-sync --project $PWD l9-debt-resolver"
           export PR_REPAIR_CLI="uv run --no-sync --project $PR_REPAIR --directory $PR_REPAIR/src python -m pr_repair"
-          if [ -d .witness/l9-ci-debt-intelligence ]; then
-            export INTELLIGENCE_CLI="uv run --no-sync --project $PWD/.witness/l9-ci-debt-intelligence l9-intelligence"
-          fi
           export WITNESS_OUT="$RUNNER_TEMP/witness"
           bash scripts/witness/delegation_round_trip.sh
       - name: Keep the evidence

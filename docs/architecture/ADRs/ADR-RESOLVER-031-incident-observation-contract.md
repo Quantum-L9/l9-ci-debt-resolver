@@ -5,6 +5,8 @@
 - Decision owner: repository owner (decision of 2026-12-19, CI constellation shared-diagnosis pilot, GAR finding F3)
 - Counterparts: l9-ci-debt-intelligence ADR-INTEL-034 (candidate and review contracts); l9-pr-repair ADR-003 (reviewed diagnosis citation)
 
+> **Note 2026-12-21 (founder decision FO-21): this path is unwired.** Learning comes only from CI failures and the fixes that resolved them, never from reviews or comments. `observe-incident` writes no observation unless `L9_INCIDENT_OBSERVATION_ENABLED=1` is set; it is off by default, and then needs no observation key. Nothing is deleted (FO-22).
+
 ## Decision
 
 **Contract.** The resolver owns `l9.incident-observation/v1`, at `schemas/resolver/incident-observation.schema.json`. `l9_debt_resolver.delegation.incident.observe` emits it and validates every row against that schema before returning it.
