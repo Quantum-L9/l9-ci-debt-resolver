@@ -76,9 +76,9 @@ def test_resolver_capabilities_shape() -> None:
     assert capabilities["schema_version"] == "l9.resolver-capabilities/v1"
     assert capabilities["phase"] == "RESOLVER-P6"
     grants = capabilities["capabilities"]
-    # Unsupported, not merely restricted: no delegate implements the request or
-    # proposal contract, so advertising the capability would name a channel with
-    # nothing on the far end.
+    # Unsupported, not merely restricted: ADR-RESOLVER-030 grants the capability
+    # only after PR_Repair's own executor, verification and push path are
+    # removed (stage 3).
     assert grants["PR_Repair_delegation"] is False
     assert grants["automatic_merge"] is False
     assert grants["PR_Repair_push_authority"] is False
@@ -87,20 +87,19 @@ def test_resolver_capabilities_shape() -> None:
 
 
 def test_pr_repair_delegation_is_reported_unsupported() -> None:
-    """The resolver must not advertise a delegate that does not exist.
+    """The resolver must not advertise delegation before ADR-RESOLVER-030 stage 3.
 
-    The delegation protocol is fully built on this side. What is missing is the
-    other side: `l9.pr-repair-request/v1` and `l9.pr-repair-proposal/v1` appear
-    in no other repository in the constellation. In v0.1 the resolver is the
-    only debt-pipeline repair planner, and PR_Repair is a standalone
-    pull-request assistant outside the pipeline.
+    The protocol is built on this side and l9-pr-repair implements the proposer
+    (stage 1); an isolated round trip is witnessed (stage 2). PR_Repair still
+    carries its own executor, verification and push path, so the resolver keeps
+    reporting delegation unsupported, and says why.
     """
     status = resolver_capabilities()["delegation_status"]
     assert status["status"] == "unsupported"
     assert status["request_contract"] == "l9.pr-repair-request/v1"
     assert status["proposal_contract"] == "l9.pr-repair-proposal/v1"
     assert status["repair_authority"] == "l9-ci-debt-resolver"
-    assert status["reason"]
+    assert "stage 3" in status["reason"]
 
 
 def test_pr_repair_holds_no_authority_grant() -> None:

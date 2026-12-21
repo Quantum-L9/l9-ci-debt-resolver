@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,18 @@ from .classification.models import (
 )
 from .contracts.canonical import namespaced_identity
 from .contracts.schema import SchemaValidator, schema_root
+from .correlation.errors import CorrelationError
 from .correlation.loader import load_evidence_bundle
 from .correlation.models import EvidenceBundle, StackFrame
+from .delegation.builder import build_pr_repair_request
+from .delegation.errors import DelegationError
+from .delegation.identity import path_token
+from .delegation.incident import observe
+from .delegation.ledger import DelegationLedger
+from .delegation.models import PRRepairRequest
+from .delegation.nonce_ledger import CallbackNonceLedger
+from .delegation.privacy import validate_request
+from .delegation.proposal import load_proposal
 from .feedback.builder import build_feedback_event
 from .feedback.delivery import FeedbackDeliveryService
 from .feedback.file_transport import JSONFileFeedbackTransport
@@ -39,10 +50,11 @@ from .providers.github.provider import (
 from .remediation.loader import load_remediation_plan
 from .runtime.capabilities import resolver_capabilities
 from .runtime.correlation_service import ResolverCorrelationRuntime
+from .runtime.delegation_service import DelegationCallbackService
 from .runtime.feedback_service import ResolverFeedbackService
 from .runtime.remediation_service import RemediationService
 from .sdk.document_adapter import DocumentSDKKnowledgeProvider
-from .sdk.errors import SDKContractError, SnapshotMismatchError
+from .sdk.errors import SDKContractError, SDKIntegrationError, SnapshotMismatchError
 from .sdk.finding_bundle_adapter import FindingBundleKnowledgeAdapter
 from .sdk.models import (
     SDKContractReference,
@@ -521,6 +533,118 @@ def build_parser() -> argparse.ArgumentParser:
     )
     feedback_build.add_argument("--output", type=Path)
 
+    # ADR-RESOLVER-031 shipped `delegation.incident.observe` with no caller.
+    # This is an opt-in caller only: no workflow runs it, and the keys it needs
+    # are operator-owned and read from the environment, never from argv.
+    incident = commands.add_parser(
+        "observe-incident",
+        # No prefix matching: `--observation-key VALUE` must be an error, not
+        # a silent spelling of `--observation-key-environment VALUE`.
+        allow_abbrev=False,
+        help=(
+            "Build a fresh l9.pr-repair-request/v1 for one classified failed "
+            "job and the l9.incident-observation/v1 that corresponds to it. "
+            "Opt-in; writes nothing when the observation is refused."
+        ),
+    )
+    _add_delegation_evidence_arguments(incident)
+    incident.add_argument(
+        "--error-signature",
+        action="append",
+        required=True,
+        help=(
+            "Normalized error text for the request. Repeatable. Each must be "
+            "at least 12 characters and appear verbatim in the redacted log."
+        ),
+    )
+    incident.add_argument(
+        "--expires-in-seconds",
+        type=int,
+        default=900,
+        help="Lifetime of the request, and so of the observation.",
+    )
+    incident.add_argument(
+        "--pseudonym-key-environment",
+        default="L9_FEEDBACK_PSEUDONYM_KEY",
+        help="Environment variable holding the repository-pseudonym key.",
+    )
+    incident.add_argument(
+        "--observation-key-environment",
+        default="L9_INCIDENT_OBSERVATION_KEY",
+        help=(
+            "Environment variable holding the observation key (>= 32 bytes, "
+            "never equal to the repository-pseudonym key)."
+        ),
+    )
+    incident.add_argument(
+        "--request-output",
+        required=True,
+        type=Path,
+        help="Where the request is written; accept-proposal reads it back.",
+    )
+    incident.add_argument(
+        "--output",
+        type=Path,
+        help="Where the observation is written. Default: stdout.",
+    )
+
+    # ADR-002 stage 2 (ADR-RESOLVER-028/030): a signed PR Repair proposal
+    # re-enters the resolver here. Opt-in, and it stops at the accepted plan.
+    accept = commands.add_parser(
+        "accept-proposal",
+        allow_abbrev=False,
+        help=(
+            "Verify a signed l9.pr-repair-proposal/v1 against its stored "
+            "request and local evidence, consume its callback nonce, and write "
+            "the l9.remediation-plan/v1 it converts to. Applies nothing."
+        ),
+    )
+    accept.add_argument(
+        "--request",
+        required=True,
+        type=Path,
+        help="The stored l9.pr-repair-request/v1 (observe-incident --request-output).",
+    )
+    accept.add_argument("--proposal", required=True, type=Path)
+    _add_delegation_evidence_arguments(accept)
+    accept.add_argument(
+        "--workspace",
+        required=True,
+        type=Path,
+        help=(
+            "Checkout the proposal's file and text hashes are verified "
+            "against. Read only; this command never writes to it."
+        ),
+    )
+    accept.add_argument(
+        "--validation-plan-id",
+        required=True,
+        help="SDK-owned validation plan identity recorded in the plan.",
+    )
+    accept.add_argument(
+        "--ledger",
+        required=True,
+        type=Path,
+        help="Directory of the durable delegation ledger.",
+    )
+    accept.add_argument(
+        "--nonce-ledger",
+        required=True,
+        type=Path,
+        help="File of the durable callback-nonce ledger (replay protection).",
+    )
+    accept.add_argument(
+        "--callback-key-environment",
+        default="L9_PR_REPAIR_CALLBACK_KEY",
+        help="Environment variable holding the callback signing key.",
+    )
+    accept.add_argument(
+        "--output",
+        required=True,
+        type=Path,
+        help="Where the accepted remediation plan is written.",
+    )
+
     remediate = commands.add_parser("remediate-offline")
     remediate.add_argument(
         "--workspace",
@@ -738,6 +862,233 @@ async def drain_feedback(
     return [receipt.as_dict() for receipt in receipts]
 
 
+def _add_delegation_evidence_arguments(parser: argparse.ArgumentParser) -> None:
+    """Inputs `observe-incident` and `accept-proposal` share.
+
+    Both replay the classifier over the same local evidence, and both derive
+    the path tokens from the same paths under the same key, so the request one
+    writes is the request the other can bind a proposal to.
+    """
+    parser.add_argument("--evidence-bundle", required=True, type=Path)
+    parser.add_argument("--SDK-knowledge", required=True, type=Path)
+    # `_feedback_sdk_knowledge` reads these. Neither absent SDK evidence nor a
+    # merge-commit binding is offered here: each records a limitation, and a
+    # limitation refuses the observation.
+    parser.set_defaults(
+        no_sdk_evidence=None,
+        sdk_knowledge_for_head=None,
+        sdk_knowledge_commit=None,
+    )
+    parser.add_argument(
+        "--allowed-path",
+        action="append",
+        required=True,
+        help=(
+            "Repository-relative path a proposal may touch. Repeatable. Leaves "
+            "the resolver only as a keyed path token."
+        ),
+    )
+    parser.add_argument(
+        "--path-token-key-environment",
+        default="L9_PR_REPAIR_PATH_TOKEN_KEY",
+        help="Environment variable holding the path-token key (>= 32 bytes).",
+    )
+
+
+def _environment_key(variable: str) -> bytes:
+    """A key from the environment only; a missing or short key fails closed."""
+    key = os.environ.get(variable, "").encode("utf-8")
+    if len(key) < 32:
+        raise SystemExit(
+            f"{variable} must hold at least 32 bytes; the key is read from "
+            "the environment only and a short key makes an HMAC reversible"
+        )
+    return key
+
+
+# What a refused delegation input raises. Each becomes the CLI's contract
+# error: a one-line message on stderr, a non-zero exit, and no output file.
+_DELEGATION_REFUSALS = (
+    ValueError,
+    KeyError,
+    TypeError,
+    OSError,
+    DelegationError,
+    CorrelationError,
+    SDKIntegrationError,
+)
+
+
+def _write_json_document(path: Path, document: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+async def _observe_incident(
+    arguments: argparse.Namespace,
+    *,
+    repository_key: bytes,
+    observation_key: bytes,
+    path_token_key: bytes,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    bundle = load_evidence_bundle(arguments.evidence_bundle)
+    SDK = _feedback_sdk_knowledge(arguments)
+    result = await ResolverCorrelationRuntime(SDK=SDK).execute(bundle)
+    request, _ = build_pr_repair_request(
+        repository=bundle.repository,
+        repository_pseudonym_key=repository_key,
+        path_token_key=path_token_key,
+        allowed_paths=tuple(arguments.allowed_path),
+        classification_trace=result.classification,
+        correlation=result.correlation,
+        normalized_error_signatures=tuple(arguments.error_signature),
+        expires_in_seconds=arguments.expires_in_seconds,
+    )
+    document = request.as_dict()
+    SchemaValidator(schema_root() / "pr-repair-request.schema.json").validate(document)
+    observation = await observe(
+        bundle,
+        SDK,
+        document,
+        repository_key=repository_key,
+        observation_key=observation_key,
+    )
+    return document, observation
+
+
+def observe_incident(arguments: argparse.Namespace) -> int:
+    repository_key = _environment_key(arguments.pseudonym_key_environment)
+    observation_key = _environment_key(arguments.observation_key_environment)
+    path_token_key = _environment_key(arguments.path_token_key_environment)
+    try:
+        request, observation = asyncio.run(
+            _observe_incident(
+                arguments,
+                repository_key=repository_key,
+                observation_key=observation_key,
+                path_token_key=path_token_key,
+            )
+        )
+    except _DELEGATION_REFUSALS as error:
+        raise SystemExit(f"observe-incident: {error}") from error
+    # Both documents exist and are validated before either is written, so a
+    # refusal never leaves a request on disk without its observation.
+    _write_json_document(arguments.request_output, request)
+    if arguments.output:
+        _write_json_document(arguments.output, observation)
+    else:
+        emit(observation)
+    return 0
+
+
+def _load_pr_repair_request(path: Path) -> PRRepairRequest:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("pr-repair request must be an object")
+    SchemaValidator(schema_root() / "pr-repair-request.schema.json").validate(document)
+    validate_request(document)
+    return PRRepairRequest(
+        request_id=document["request_id"],
+        idempotency_key=document["idempotency_key"],
+        repository_pseudonym=document["repository_pseudonym"],
+        failure_fingerprint=document["failure_fingerprint"],
+        classification=dict(document["classification"]),
+        repository_context=dict(document["repository_context"]),
+        constraints=dict(document["constraints"]),
+        callback=dict(document["callback"]),
+        created_at=document["created_at"],
+        expires_at=document["expires_at"],
+        limitations=tuple(document["limitations"]),
+    )
+
+
+def _accept_proposal(
+    arguments: argparse.Namespace,
+    *,
+    callback_key: bytes,
+    path_token_key: bytes,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    request = _load_pr_repair_request(arguments.request)
+    SchemaValidator(schema_root() / "pr-repair-proposal.schema.json").validate(
+        json.loads(arguments.proposal.read_text(encoding="utf-8"))
+    )
+    proposal = load_proposal(arguments.proposal)
+    if proposal.status == "proposed" and not proposal.operations:
+        raise ValueError("a proposed remediation carries no operations")
+    # `accept_proposal` checks the proposal's own timestamp, not the request's
+    # lifetime. A proposal for a request that has lapsed is refused here.
+    expires_at = datetime.fromisoformat(request.expires_at.replace("Z", "+00:00"))
+    if datetime.now(UTC) >= expires_at:
+        raise ValueError("the stored request has expired")
+    bundle = load_evidence_bundle(arguments.evidence_bundle)
+    SDK = _feedback_sdk_knowledge(arguments)
+    classification = asyncio.run(
+        ResolverCorrelationRuntime(SDK=SDK).execute(bundle)
+    ).classification
+    token_map = {
+        path_token(repository_path=path, path_key=path_token_key): path
+        for path in sorted(set(arguments.allowed_path))
+    }
+    # The stored request is bound to this evidence and these paths before it
+    # can vouch for a proposal: an edited or foreign request file is refused.
+    if (
+        request.failure_fingerprint != classification.failure_fingerprint
+        or request.repository_context.get("snapshot_id_hash")
+        != stable_hash(classification.repository_snapshot_id)
+        or sorted(request.repository_context.get("allowed_path_tokens", []))
+        != sorted(token_map)
+    ):
+        raise ValueError("the stored request does not match the local evidence")
+    ledger = DelegationLedger(directory=arguments.ledger)
+    record = ledger.create(request)
+    if record.terminal_state is not None:
+        raise ValueError(f"delegation record is already terminal: {record.state}")
+    updated, plan = DelegationCallbackService(
+        ledger=ledger,
+        nonce_ledger=CallbackNonceLedger(path=arguments.nonce_ledger),
+    ).accept_proposal(
+        record=record,
+        proposal=proposal,
+        callback_key=callback_key,
+        workspace_root=arguments.workspace,
+        path_token_map=token_map,
+        classification_trace=classification,
+        repository_snapshot_id=classification.repository_snapshot_id,
+        repository_revision=bundle.revision,
+        validation_plan_id=arguments.validation_plan_id,
+    )
+    if plan is None:
+        return updated.as_dict(), None
+    document = {
+        "schema_version": "l9.remediation-plan/v1",
+        **json.loads(json.dumps(dataclasses.asdict(plan))),
+    }
+    SchemaValidator(schema_root() / "remediation-plan.schema.json").validate(document)
+    return updated.as_dict(), document
+
+
+def accept_proposal(arguments: argparse.Namespace) -> int:
+    callback_key = _environment_key(arguments.callback_key_environment)
+    path_token_key = _environment_key(arguments.path_token_key_environment)
+    try:
+        record, plan = _accept_proposal(
+            arguments,
+            callback_key=callback_key,
+            path_token_key=path_token_key,
+        )
+    except _DELEGATION_REFUSALS as error:
+        raise SystemExit(f"accept-proposal: {error}") from error
+    if plan is not None:
+        _write_json_document(arguments.output, plan)
+    emit(record)
+    # An explicit `unsupported` answer is a valid, consumed callback that
+    # yields no plan: reported like every other non-success terminal state.
+    return 0 if plan is not None else 2
+
+
 def main() -> int:
     arguments = build_parser().parse_args()
     if arguments.command == "capabilities":
@@ -855,6 +1206,10 @@ def main() -> int:
         else:
             emit(document)
         return 0
+    if arguments.command == "observe-incident":
+        return observe_incident(arguments)
+    if arguments.command == "accept-proposal":
+        return accept_proposal(arguments)
     if arguments.command == "correlate-classify":
         bundle = load_evidence_bundle(arguments.evidence_bundle)
         SDK = DocumentSDKKnowledgeProvider.from_path(arguments.SDK_knowledge)

@@ -3,6 +3,15 @@ name: RESOLVER-P6 PR Repair Delegation
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      pr_repair_ref:
+        description: "l9-pr-repair ref the round-trip witness runs against"
+        required: false
+        default: main
+      intelligence_ref:
+        description: "l9-ci-debt-intelligence ref for the optional U3 grouping step (empty: skipped)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -37,3 +46,68 @@ jobs:
           python -m pip install -e '.[dev]' -r requirements-ci.txt
       - name: Phase tests
         run: pytest tests/delegation tests/privacy tests/resilience
+
+  round-trip-witness:
+    # ADR-RESOLVER-030 step 2 / l9-pr-repair ADR-002 stage 2: a request this
+    # resolver builds, answered by l9-pr-repair's own `propose` command,
+    # verified by `accept-proposal` and re-entered through P3. Isolated and
+    # offline (scripts/witness/delegation_round_trip.sh): synthetic workspace,
+    # keys generated per run, no remote effect. Dispatch only, so it runs
+    # against an explicit l9-pr-repair ref. Both repositories are public, so
+    # the second checkout needs no credential.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout resolver
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Checkout l9-pr-repair
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: Quantum-L9/l9-pr-repair
+          ref: ${{ inputs.pr_repair_ref }}
+          path: .witness/l9-pr-repair
+          persist-credentials: false
+      - name: Checkout l9-ci-debt-intelligence
+        if: inputs.intelligence_ref != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: Quantum-L9/l9-ci-debt-intelligence
+          ref: ${{ inputs.intelligence_ref }}
+          path: .witness/l9-ci-debt-intelligence
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Install both CLIs
+        run: |
+          python -m pip install --only-binary :all: "uv==0.12.10"
+          uv sync --locked
+          (cd .witness/l9-pr-repair && uv sync --locked --no-build)
+          if [ -d .witness/l9-ci-debt-intelligence ]; then
+            (cd .witness/l9-ci-debt-intelligence && uv sync --locked)
+          fi
+      - name: Round-trip witness
+        env:
+          RESOLVER_REVISION: ${{ github.sha }}
+        run: |
+          PR_REPAIR="$PWD/.witness/l9-pr-repair"
+          PR_REPAIR_REVISION=$(git -C "$PR_REPAIR" rev-parse HEAD)
+          export PR_REPAIR_REVISION
+          export RESOLVER_CLI="uv run --no-sync --project $PWD l9-debt-resolver"
+          export PR_REPAIR_CLI="uv run --no-sync --project $PR_REPAIR --directory $PR_REPAIR/src python -m pr_repair"
+          if [ -d .witness/l9-ci-debt-intelligence ]; then
+            export INTELLIGENCE_CLI="uv run --no-sync --project $PWD/.witness/l9-ci-debt-intelligence l9-intelligence"
+          fi
+          export WITNESS_OUT="$RUNNER_TEMP/witness"
+          bash scripts/witness/delegation_round_trip.sh
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: delegation-round-trip-witness
+          path: ${{ runner.temp }}/witness
+          if-no-files-found: warn

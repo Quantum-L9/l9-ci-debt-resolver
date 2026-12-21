@@ -69,3 +69,21 @@ path with its push path still off; one round trip is then proven; only after its
 executor, verification and push path are removed does `delegation_status` move to
 `supported`. Until then this repository keeps reporting delegation
 `unsupported` and its transports inert, as above.
+
+## Stage status (2026-12-21, REPAIR-LOOP lane)
+
+1. **Stage 1, done.** l9-pr-repair #124 shipped the proposer with push off.
+2. **Stage 2, witnessed in isolation.** `scripts/witness/delegation_round_trip.sh`
+   (CI: `RESOLVER-P6 PR Repair Delegation`, job `round-trip-witness`, dispatch
+   only) runs a request built here through l9-pr-repair's own `propose` command
+   and back through `accept-proposal` and P3, and checks seven refusals:
+   foreign signature, edit after signing, wrong scope, wrong head, moved
+   workspace, replay, and a repeated effective edit. P3 re-entry is proven. A
+   *validated* repair is not, because every observation-backed plan expects a
+   contract id and P3 cannot observe a contract-id delta (route SDK-EVAL-API).
+   It fails closed and rolls back. See
+   `docs/campaigns/ci-learning-mesh/REPAIR-LOOP.md`, finding F-2.
+3. **Stage 3, not started.** PR_Repair's executor, verification and push path
+   remain, so `delegation_status` stays `unsupported`. Its `reason` field says
+   this rather than the earlier "no delegate implements" text, which stage 1
+   made untrue.
