@@ -47,6 +47,7 @@ REPLACEMENT = "    return 42\n"
 
 @pytest.fixture(autouse=True)
 def _keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(cli.INCIDENT_OBSERVATION_OPT_IN, "1")
     for name, value in KEYS.items():
         monkeypatch.setenv(name, value)
 
@@ -101,6 +102,60 @@ def test_observe_incident_writes_the_request_and_its_observation(
     assert observation["expires"] == request["expires_at"]
     assert request["classification"]["remediation_eligibility"] == "approval_required"
     assert request["constraints"]["remote_authority_granted"] is False
+
+
+def _off_argv(tmp_path: Path, **overrides: str) -> list[str]:
+    argv = _observe_argv(tmp_path, **overrides)
+    del argv[argv.index("--output") : argv.index("--output") + 2]
+    return argv
+
+
+@pytest.mark.parametrize("value", [None, "0", "true"])
+def test_observations_are_off_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    value: str | None,
+) -> None:
+    """FO-21: only the request is written, and no observation key is needed."""
+    if value is None:
+        monkeypatch.delenv(cli.INCIDENT_OBSERVATION_OPT_IN)
+    else:
+        monkeypatch.setenv(cli.INCIDENT_OBSERVATION_OPT_IN, value)
+    monkeypatch.delenv("L9_INCIDENT_OBSERVATION_KEY")
+    message = _refused(monkeypatch, _observe_argv(tmp_path))
+    assert cli.INCIDENT_OBSERVATION_OPT_IN in message
+    assert list(tmp_path.iterdir()) == []
+
+    assert _run(monkeypatch, _off_argv(tmp_path)) == 0
+    assert capsys.readouterr().out == ""
+    assert [path.name for path in tmp_path.iterdir()] == ["request.json"]
+    SchemaValidator(schema_root() / "pr-repair-request.schema.json").validate(
+        _read(tmp_path / "request.json")
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        (
+            {"--error-signature": "TypeError: something that never happened"},
+            "request or local symptom unverified",
+        ),
+        ({"--expires-in-seconds": "0"}, "inactive request"),
+    ],
+)
+def test_turning_observations_off_keeps_every_evidence_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    override: dict[str, str],
+    expected: str,
+) -> None:
+    monkeypatch.delenv(cli.INCIDENT_OBSERVATION_OPT_IN)
+    monkeypatch.delenv("L9_INCIDENT_OBSERVATION_KEY")
+    message = _refused(monkeypatch, _off_argv(tmp_path, **override))
+    assert message == f"observe-incident: {expected}"
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_observe_incident_emits_no_raw_evidence_and_no_key(

@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import json
 import os
+import secrets
 import sys
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -76,6 +77,9 @@ def emit(value: Any) -> None:
         )
     )
 
+
+# Must be exactly "1" for observe-incident to write an observation (FO-21: off).
+INCIDENT_OBSERVATION_OPT_IN = "L9_INCIDENT_OBSERVATION_ENABLED"
 
 # Why a failed run has no SDK evidence, as the feedback workflow observed it.
 # Closed on purpose: the reason reaches Intelligence as the event limitation
@@ -543,8 +547,9 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         help=(
             "Build a fresh l9.pr-repair-request/v1 for one classified failed "
-            "job and the l9.incident-observation/v1 that corresponds to it. "
-            "Opt-in; writes nothing when the observation is refused."
+            "job. Writes nothing when the evidence is refused. The "
+            "l9.incident-observation/v1 for it is written only with "
+            f"{INCIDENT_OBSERVATION_OPT_IN}=1."
         ),
     )
     _add_delegation_evidence_arguments(incident)
@@ -585,7 +590,10 @@ def build_parser() -> argparse.ArgumentParser:
     incident.add_argument(
         "--output",
         type=Path,
-        help="Where the observation is written. Default: stdout.",
+        help=(
+            "Where the observation is written (default: stdout). Refused unless "
+            f"{INCIDENT_OBSERVATION_OPT_IN}=1."
+        ),
     )
 
     # ADR-002 stage 2 (ADR-RESOLVER-028/030): a signed PR Repair proposal
@@ -960,8 +968,22 @@ async def _observe_incident(
 
 
 def observe_incident(arguments: argparse.Namespace) -> int:
+    # Unwired by default (ADR-RESOLVER-031 note of 2026-12-21, FO-21).
+    enabled = os.environ.get(INCIDENT_OBSERVATION_OPT_IN) == "1"
+    if arguments.output and not enabled:
+        raise SystemExit(
+            "observe-incident: --output needs incident observations, which are off; "
+            f"set {INCIDENT_OBSERVATION_OPT_IN}=1 to opt in"
+        )
     repository_key = _environment_key(arguments.pseudonym_key_environment)
-    observation_key = _environment_key(arguments.observation_key_environment)
+    # `observe` is also the check that the request matches complete local
+    # evidence. When observations are off it still runs, so no refusal is lost,
+    # under a throwaway key, and its result is discarded.
+    observation_key = (
+        _environment_key(arguments.observation_key_environment)
+        if enabled
+        else secrets.token_bytes(32)
+    )
     path_token_key = _environment_key(arguments.path_token_key_environment)
     try:
         request, observation = asyncio.run(
@@ -977,6 +999,8 @@ def observe_incident(arguments: argparse.Namespace) -> int:
     # Both documents exist and are validated before either is written, so a
     # refusal never leaves a request on disk without its observation.
     _write_json_document(arguments.request_output, request)
+    if not enabled:
+        return 0
     if arguments.output:
         _write_json_document(arguments.output, observation)
     else:

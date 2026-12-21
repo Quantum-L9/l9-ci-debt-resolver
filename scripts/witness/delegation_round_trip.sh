@@ -18,7 +18,6 @@
 #   PR_REPAIR_CLI       command for l9-pr-repair's CLI    (required)
 #   RESOLVER_REVISION   exact resolver revision under test (recorded only)
 #   PR_REPAIR_REVISION  exact l9-pr-repair revision under test (recorded only)
-#   INTELLIGENCE_CLI    optional: l9-ci-debt-intelligence CLI for the U3 grouping step
 #   WITNESS_OUT         directory for the evidence files  (default: a new temp dir)
 #
 # Exit 0 only when every positive step succeeds and every negative is refused
@@ -47,11 +46,9 @@ fail() { echo "WITNESS FAIL: $*" >&2; exit 1; }
 pass() { echo "ok  $*"; }
 
 # Fresh keys for this run only. The callback key is the one secret the two
-# sides share; the resolver alone holds the pseudonym, observation and
-# path-token keys.
+# sides share; the resolver alone holds the pseudonym and path-token keys.
 key() { openssl rand -hex 32; }
 export L9_FEEDBACK_PSEUDONYM_KEY; L9_FEEDBACK_PSEUDONYM_KEY=$(key)
-export L9_INCIDENT_OBSERVATION_KEY; L9_INCIDENT_OBSERVATION_KEY=$(key)
 export L9_PR_REPAIR_PATH_TOKEN_KEY; L9_PR_REPAIR_PATH_TOKEN_KEY=$(key)
 export L9_PR_REPAIR_CALLBACK_KEY; L9_PR_REPAIR_CALLBACK_KEY=$(key)
 FOREIGN_CALLBACK_KEY=$(key)
@@ -71,7 +68,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mod import compute, helper  # noqa: E402
 
-
 class TestCompute(unittest.TestCase):
     def test_accepted_default(self) -> None:
         self.assertEqual(compute(), 42, "legacy default rejected")
@@ -90,10 +86,10 @@ evidence_args=(
   --allowed-path "$ALLOWED_PATH"
 )
 
-# 1. Resolver builds the request (and its incident observation).
+# 1. Resolver builds the request.
 "${RESOLVER[@]}" observe-incident "${evidence_args[@]}" \
   --error-signature "$SIGNATURE" \
-  --request-output "$OUT/request.json" --output "$OUT/observation.json"
+  --request-output "$OUT/request.json"
 pass "resolver built l9.pr-repair-request/v1 $(jq -r .request_id "$OUT/request.json")"
 
 # 2. l9-pr-repair answers it. The operation names the request's path token and
@@ -187,7 +183,7 @@ pass "refused: replayed proposal ($(tail -n1 "$WORK/refusal.out"))"
 #     second request so the main proposal above is unaffected.
 mkdir -p "$WORK/second"
 "${RESOLVER[@]}" observe-incident "${evidence_args[@]}" --error-signature "$SIGNATURE" \
-  --request-output "$WORK/second/request.json" --output "$WORK/second/observation.json"
+  --request-output "$WORK/second/request.json"
 PR_REPAIR_CALLBACK_KEY=$L9_PR_REPAIR_CALLBACK_KEY "${PR_REPAIR[@]}" propose \
   --request "$WORK/second/request.json" --rationale "bounded source fix" \
   --operations "$WORK/operations.json" --remediation-class bounded_source \
@@ -264,56 +260,19 @@ grep -q 'repeated_or_empty_remediation' "$WORK/refusal.out" \
   || fail "repeated attempt changed the workspace"
 pass "refused: repeated effective edit (repeated_or_empty_remediation)"
 
-# 8. Optional, U3 (ADR-RESOLVER-031 -> ADR-INTEL-034): the same failure observed
-#    in a second, distinct repository, grouped by l9-ci-debt-intelligence's own
-#    `group-incident-candidates` under the one observation key both sides share.
-#    A candidate is a proposal for review, never a diagnosis; no review is
-#    created here, because review admission is human-owned (ADR-003).
-CANDIDATES=not_run
-if [ -n "${INTELLIGENCE_CLI:-}" ]; then
-  read -r -a INTELLIGENCE <<<"$INTELLIGENCE_CLI"
-  mkdir -p "$WORK/two"
-  jq '.repository = "Quantum-L9/example-two"' "$FIXTURES/evidence-bundle.json" >"$WORK/two/evidence.json"
-  jq '(.. | objects | select(has("repository")) | .repository) = "Quantum-L9/example-two"' \
-    "$FIXTURES/sdk-knowledge.json" >"$WORK/two/sdk-knowledge.json"
-  "${RESOLVER[@]}" observe-incident --evidence-bundle "$WORK/two/evidence.json" \
-    --SDK-knowledge "$WORK/two/sdk-knowledge.json" --allowed-path "$ALLOWED_PATH" \
-    --error-signature "$SIGNATURE" --request-output "$WORK/two/request.json" \
-    --output "$OUT/observation-two.json"
-  [ "$(jq -r .repo "$OUT/observation.json")" != "$(jq -r .repo "$OUT/observation-two.json")" ] \
-    || fail "the two observations share a repository pseudonym"
-  [ "$(jq -r .symptom "$OUT/observation.json")" = "$(jq -r .symptom "$OUT/observation-two.json")" ] \
-    || fail "the same failure in two repositories produced different symptoms"
-  L9_INTELLIGENCE_INCIDENT_OBSERVATION_KEY=$L9_INCIDENT_OBSERVATION_KEY "${INTELLIGENCE[@]}" \
-    group-incident-candidates "$OUT/observation.json" "$OUT/observation-two.json" \
-    --output "$OUT/candidates.json"
-  jq -e '[.. | objects | select(.schema_version? == "l9.incident-candidate/v1")]
-         | length == 1 and (.[0].members | length) == 2' "$OUT/candidates.json" >/dev/null \
-    || fail "expected one candidate with two repository members"
-  pass "intelligence grouped two repositories' observations into one l9.incident-candidate/v1"
-  if L9_INTELLIGENCE_INCIDENT_OBSERVATION_KEY=$FOREIGN_CALLBACK_KEY "${INTELLIGENCE[@]}" \
-    group-incident-candidates "$OUT/observation.json" "$OUT/observation-two.json" \
-    --output "$WORK/two/foreign.json" >"$WORK/refusal.out" 2>&1; then
-    fail "observations under a foreign key were grouped"
-  fi
-  pass "refused: observations authenticated under another key ($(tail -n1 "$WORK/refusal.out"))"
-  CANDIDATES=$(sha256sum "$OUT/candidates.json" | cut -d' ' -f1)
-fi
-
 # Evidence: digests of every exchanged document and the exact revisions.
 digest() { sha256sum "$1" | cut -d' ' -f1; }
 jq -n --arg resolver "${RESOLVER_REVISION:-unknown}" --arg prrepair "${PR_REPAIR_REVISION:-unknown}" \
   --arg request "$(digest "$OUT/request.json")" --arg proposal "$(digest "$OUT/proposal.json")" \
-  --arg plan "$(digest "$OUT/plan.json")" --arg observation "$(digest "$OUT/observation.json")" \
-  --arg candidates "$CANDIDATES" \
+  --arg plan "$(digest "$OUT/plan.json")" \
   --arg state "$(jq -r .terminal_state "$OUT/delegation-record.json")" \
   --argjson contracts "$(jq -c .expected_contract_ids "$OUT/plan.json")" \
   '{schema: "l9.resolver-delegation-round-trip-witness/v1",
     stage: "ADR-RESOLVER-030 step 2 / l9-pr-repair ADR-002 stage 2",
     scope: "isolated synthetic workspace; ephemeral keys; no remote effect",
     revisions: {resolver: $resolver, pr_repair: $prrepair},
-    sha256: {request: $request, observation: $observation, proposal: $proposal,
-             remediation_plan: $plan, incident_candidates: $candidates},
+    sha256: {request: $request, proposal: $proposal,
+             remediation_plan: $plan},
     delegation_terminal_state: $state,
     p3: "re-entered; validation rejected and rolled back; a plan with expected_contract_ids cannot pass (CONTRACT_DELTA_UNOBSERVED)",
     expected_contract_ids: $contracts,
@@ -322,6 +281,5 @@ jq -n --arg resolver "${RESOLVER_REVISION:-unknown}" --arg prrepair "${PR_REPAIR
     not_proven: ["validated repair of a contract-linked failure (blocked: SDK-EVAL-API, finding F-2)",
                  "live repair branch, push, CI rerun and terminal clean outcome",
                  "Intelligence durable readback of a repair outcome",
-                 "human approval of a real repair",
-                 "reviewed shared diagnosis (review admission is human-owned; no active-review register)"]}' >"$OUT/witness-summary.json"
+                 "human approval of a real repair"]}' >"$OUT/witness-summary.json"
 echo "WITNESS PASS: evidence in $OUT"

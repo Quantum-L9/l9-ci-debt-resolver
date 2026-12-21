@@ -392,18 +392,17 @@ Neither command is run by a workflow, and neither changes
 `PR_Repair_delegation: false`. Keys come from environment variables only.
 
 ```bash
-# Build a request and its l9.incident-observation/v1 (ADR-RESOLVER-031).
-# Reads three environment variables, each at least 32 bytes:
+# Build a request. Its l9.incident-observation/v1 is off by default (ADR-RESOLVER-031
+# note, 2026-12-21) and needs L9_INCIDENT_OBSERVATION_ENABLED=1.
+# Reads two environment variables, each at least 32 bytes:
 #   L9_FEEDBACK_PSEUDONYM_KEY
-#   L9_INCIDENT_OBSERVATION_KEY
 #   L9_PR_REPAIR_PATH_TOKEN_KEY
 l9-debt-resolver observe-incident \
   --evidence-bundle evidence-bundle.json \
   --SDK-knowledge sdk-knowledge.json \
   --allowed-path src/mod.py \
   --error-signature "AssertionError: legacy default rejected" \
-  --request-output request.json \
-  --output observation.json
+  --request-output request.json
 
 # Verify a signed proposal against that request and write the remediation
 # plan it converts to. Needs L9_PR_REPAIR_CALLBACK_KEY and
