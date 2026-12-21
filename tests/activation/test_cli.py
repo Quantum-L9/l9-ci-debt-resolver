@@ -176,7 +176,7 @@ def test_capabilities(
 ) -> None:
     assert _run(monkeypatch, ["capabilities"]) == 0
     payload = _stdout_json(capsys)
-    assert payload["schema_version"] == "l9.resolver-capabilities/v1"
+    assert payload["schema_version"] == "l9.resolver-capabilities/v2"
 
 
 def test_validate_valid_document(

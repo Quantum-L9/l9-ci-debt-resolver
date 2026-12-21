@@ -73,7 +73,7 @@ def test_diagnosis_service_reexports_runtime() -> None:
 def test_resolver_capabilities_shape() -> None:
     capabilities = resolver_capabilities()
     assert capabilities == capabilities_module.resolver_capabilities()
-    assert capabilities["schema_version"] == "l9.resolver-capabilities/v1"
+    assert capabilities["schema_version"] == "l9.resolver-capabilities/v2"
     assert capabilities["phase"] == "RESOLVER-P6"
     grants = capabilities["capabilities"]
     # Unsupported, not merely restricted: ADR-RESOLVER-030 grants the capability

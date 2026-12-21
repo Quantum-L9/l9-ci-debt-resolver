@@ -9,6 +9,14 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 Merged after 0.7.0 and not yet released. Undated, so Core's release engine
 does not treat it as a release section; the next release dates it.
 
+### Changed
+
+- **The capability document is `l9.resolver-capabilities/v2`.** It did not
+  conform to v1, which fixes `phase` to `RESOLVER-P0` and has no
+  `delegation_status`. v2 describes the document as emitted and refuses a
+  `delegation_status` that disagrees with the `PR_Repair_delegation` grant. The
+  v1 schema is kept unedited. Only `schema_version` changes in the output.
+
 ### Added
 
 - **Core tool defects are attributed to Core from Core's own Analyze receipt

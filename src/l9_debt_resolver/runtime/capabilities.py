@@ -5,7 +5,7 @@ from typing import Any
 
 def resolver_capabilities() -> dict[str, Any]:
     return {
-        "schema_version": "l9.resolver-capabilities/v1",
+        "schema_version": "l9.resolver-capabilities/v2",
         "phase": "RESOLVER-P6",
         "capabilities": {
             "contract_validation": True,
