@@ -4,13 +4,36 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 `## X.Y.Z - YYYY-MM-DD` section, read by Core's release engine
 (`Quantum-L9/l9-ci-core` `tools/l9_release`).
 
-## Unreleased
+## 0.8.0 - 2026-12-22
 
-Merged after 0.7.0 and not yet released. Undated, so Core's release engine
-does not treat it as a release section; the next release dates it.
+Everything merged after 0.7.0. A minor release in the 0.x series: the
+capability document's `schema_version` changes (v1 to v2) and the failure
+fingerprint moves to version 2, so a 0.7.0 fingerprint and a 0.8.0 fingerprint
+of the same failure differ by design.
+
+### Fixed
+
+- **A delegated proposal is held to the request's `maximum_changed_lines`.**
+  The request stated the limit and nothing enforced it:
+  `convert_proposal_to_remediation_plan` checked changed files only, and the
+  transaction's own bound is the resolver's policy default. Acceptance now
+  counts the lines the proposal would change, with the same positional counter
+  the transaction uses, and refuses a proposal over the request's limit.
+- **The listener template is a valid caller.**
+  `docs/templates/resolver-feedback-listener.yml` omitted `resolver_revision`,
+  which the reusable workflow requires and validates, so a copied listener
+  failed at the call. It now passes it, and names the two secrets instead of
+  inheriting every secret. `tests/contracts/test_listener_template.py` holds
+  the template to the workflow's own declaration.
 
 ### Changed
 
+- **ADR-RESOLVER-030 Amendment 1: stage 3 no longer requires `l9-pr-repair` to
+  remove its own loop** (owner decisions FO-22 and D3). Delegation may be
+  advertised after a signed round trip witnessed on the deployed path, with
+  PR_Repair's own loop shown inert on it and a request contract that carries
+  evidence identity. The status is unchanged: `delegation_status` stays
+  `unsupported`, and its `reason` names what is still missing.
 - **The capability document is `l9.resolver-capabilities/v2`.** It did not
   conform to v1, which fixes `phase` to `RESOLVER-P0` and has no
   `delegation_status`. v2 describes the document as emitted and refuses a

@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25,<2"]
 build-backend = "hatchling.build"
 [project]
 name = "l9-ci-debt-resolver"
-version = "0.7.0"
+version = "0.8.0"
 description = "Evidence-first CI failure diagnosis and bounded recovery"
 readme = "README.md"
 requires-python = ">=3.11"
