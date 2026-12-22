@@ -1,7 +1,10 @@
 name: RESOLVER-P1 Log Acquisition
 
 on:
+  # The job below never runs on a pull request into main, so the workflow does
+  # not start there either.
   pull_request:
+    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:
