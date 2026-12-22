@@ -25,7 +25,7 @@
       "pattern": "^delegation_record_[0-9a-f]{64}$"
     },
     "request": {
-      "$ref": "l9://resolver/pr-repair-request/v1"
+      "$ref": "l9://resolver/pr-repair-request/v2"
     },
     "state": {
       "enum": [

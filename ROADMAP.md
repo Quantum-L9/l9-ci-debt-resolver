@@ -88,9 +88,10 @@ Status: Implemented
 
 RESOLVER-P6 - PR_Repair delegation
 
-Status: Implemented here, unsupported in v0.1 - no delegate implements
-l9.pr-repair-request/v1 or l9.pr-repair-proposal/v1. See
-docs/repair-authority-v0.1.md.
+Status: Implemented on both sides, unsupported in v0.1 - l9-pr-repair answers
+l9.pr-repair-request/v2 with l9.pr-repair-proposal/v1 and an isolated round trip
+is witnessed; no round trip on the deployed path is. See
+docs/repair-authority-v0.1.md and ADR-RESOLVER-030.
 
 * proposal-only delegation
 * bounded privacy-safe context

@@ -546,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
         # a silent spelling of `--observation-key-environment VALUE`.
         allow_abbrev=False,
         help=(
-            "Build a fresh l9.pr-repair-request/v1 for one classified failed "
+            "Build a fresh l9.pr-repair-request/v2 for one classified failed "
             "job. Writes nothing when the evidence is refused. The "
             "l9.incident-observation/v1 for it is written only with "
             f"{INCIDENT_OBSERVATION_OPT_IN}=1."
@@ -611,7 +611,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--request",
         required=True,
         type=Path,
-        help="The stored l9.pr-repair-request/v1 (observe-incident --request-output).",
+        help="The stored l9.pr-repair-request/v2 (observe-incident --request-output).",
     )
     accept.add_argument("--proposal", required=True, type=Path)
     _add_delegation_evidence_arguments(accept)

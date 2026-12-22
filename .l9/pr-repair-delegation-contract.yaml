@@ -65,6 +65,7 @@ request_context:
     - remediation eligibility
     - failed-command hash
     - normalized error signatures
+    - evidence identity hashes
     - SDK snapshot identity hash
     - canonical entity IDs
     - canonical finding IDs

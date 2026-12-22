@@ -4,6 +4,26 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 `## X.Y.Z - YYYY-MM-DD` section, read by Core's release engine
 (`Quantum-L9/l9-ci-core` `tools/l9_release`).
 
+## Unreleased
+
+### Changed
+
+- **`l9.pr-repair-request/v2` replaces v1** (ADR-RESOLVER-030 Amendment 2). The
+  request states `classification.evidence_id_hashes`, the digests an operation
+  must cite to be accepted, so a delegate can answer from the request alone.
+  The evidence is part of the request id and the idempotency key. v1 is
+  withdrawn: nothing deployed builds, stores or answers one. Delegation stays
+  `unsupported`.
+- The delegation witness reads the path token and the evidence hash from the
+  request, and shows that the delegate refuses to sign an operation citing
+  evidence the request does not state.
+
+### Fixed
+
+- README, ROADMAP and `docs/repair-authority-v0.1.md` said no delegate
+  implements the protocol. `l9-pr-repair` has implemented it since 2026-12-16;
+  it is still not deployed.
+
 ## 0.8.0 - 2026-12-22
 
 Everything merged after 0.7.0. A minor release in the 0.x series: the

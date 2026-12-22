@@ -20,9 +20,9 @@ paths are pseudonymised to `path_<sha256>` tokens, constraints pin
 resolver then re-verifies `expected_file_sha256` and `expected_text_sha256`
 before applying anything.
 
-The protocol is sound. What it lacks is a delegate. Neither contract token
-appears anywhere in `PR_Repair`, or in any other repository in the
-constellation. `PR_Repair` instead runs a parallel loop with its own finding
+When this was decided the protocol had no delegate: neither contract token
+appeared in `PR_Repair` or in any other repository in the constellation. (It has
+one since 2026-12-16; see the stage status below.) `PR_Repair` instead ran a parallel loop with its own finding
 model, clustering, classification, approval gate, protected-path policy,
 worktree isolation, patch generator, patch applier, verification, learning, and
 rollback.
@@ -87,6 +87,7 @@ executor, verification and push path are removed does `delegation_status` move t
    no longer requires PR_Repair to remove its executor, verification and push
    path (owner decisions FO-22 and D3). It requires a signed round trip
    witnessed on the deployed path, PR_Repair's own loop shown inert on it, and
-   a request contract that carries evidence identity. None of the three is
+   a request contract that carries evidence identity. The third is met since
+   `l9.pr-repair-request/v2` (Amendment 2, 2026-12-22). The first two are not
    witnessed, so `delegation_status` stays `unsupported`, and its `reason`
    field says so.
