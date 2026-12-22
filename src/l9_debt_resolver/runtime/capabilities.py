@@ -21,11 +21,11 @@ def resolver_capabilities() -> dict[str, Any]:
             "privacy_safe_feedback_events": True,
             # The delegation protocol is built, typed, and tested on this side,
             # and l9-pr-repair implements the proposer side (ADR-002 stage 1).
-            # ADR-RESOLVER-030 keeps the grant false until stage 3: PR_Repair's
-            # own executor, verification and push path are removed. A delegate
-            # that still carries a competing repair loop is not one this
-            # resolver may advertise. See `delegation_status` below and
-            # `docs/repair-authority-v0.1.md`.
+            # ADR-RESOLVER-030 keeps the grant false until stage 3 as amended
+            # (Amendment 1, 2026-12-22): a signed round trip witnessed on the
+            # deployed path, with PR_Repair's own loop shown inert on it and
+            # the request contract sufficient. See `delegation_status` below
+            # and `docs/repair-authority-v0.1.md`.
             "PR_Repair_delegation": False,
             "typed_delegation_requests": True,
             "bounded_delegation_context": True,
@@ -55,9 +55,13 @@ def resolver_capabilities() -> dict[str, Any]:
                 "l9-pr-repair answers l9.pr-repair-request/v1 with a signed "
                 "l9.pr-repair-proposal/v1 (stage 1), and an isolated round "
                 "trip is witnessed by scripts/witness/delegation_round_trip.sh "
-                "(stage 2). PR_Repair's own executor, verification and push "
-                "path are not yet removed (stage 3), and no deployed caller "
-                "connects the two, so delegation is not available."
+                "(stage 2). The amended stage 3 (2026-12-22) is not met: no "
+                "signed round trip on the deployed path is witnessed, the "
+                "request contract does not carry the evidence identity the "
+                "converter requires, and no deployed caller connects the two, "
+                "so delegation is not available. PR_Repair keeps its own "
+                "executor, verification and push path by owner decision; they "
+                "must be shown inert on the delegated path."
             ),
             "request_contract": "l9.pr-repair-request/v1",
             "proposal_contract": "l9.pr-repair-proposal/v1",
@@ -75,8 +79,8 @@ def resolver_capabilities() -> dict[str, Any]:
         "limitations": [
             (
                 "PR_Repair delegation is unsupported until ADR-RESOLVER-030 "
-                "stage 3: PR_Repair still carries its own executor, "
-                "verification and push path."
+                "stage 3 as amended: a signed round trip witnessed on the "
+                "deployed path with PR_Repair's own loop shown inert."
             ),
             (
                 "The resolver is the only debt-pipeline repair planner and "
