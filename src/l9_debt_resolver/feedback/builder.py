@@ -13,6 +13,7 @@ from l9_debt_resolver.resolution.models import (
 )
 
 from .emission import (
+    CANONICAL_RULE_IDS_FIELD,
     DEFAULT_EMISSION_POLICY,
     MECHANISM_CLASSES,
     MECHANISM_FIELD,
@@ -91,9 +92,22 @@ def build_feedback_event(
         if mechanism is None
         else _pseudonymised_mechanism(mechanism, pseudonym_key=pseudonym_key)
     )
+    evidence_id_hashes = sorted(
+        hashed
+        for hashed in (stable_hash(value) for value in classification.evidence_ids)
+        if hashed is not None
+    )
     identity_material = {
         "repository_pseudonym": repository_id,
         "failure_fingerprint": (classification.failure_fingerprint),
+        # The occurrence. A failure fingerprint is stable across runs
+        # (ADR-RESOLVER-019), so without the evidence a later run of the same
+        # failure would be the first run's event again and be dropped as a
+        # duplicate delivery. An evidence id names one run, job and log, so
+        # each observed job is one event, jobs that evaluated different
+        # subjects in one central run are never merged, and a rebuild from the
+        # same evidence is still the same event (ADR-RESOLVER-024).
+        "evidence_id_hashes": evidence_id_hashes,
         "attempt_number": attempt_number,
         "terminal_state": (resolution_outcome.terminal_state),
         "rerun_id_hash": stable_hash(resolution_outcome.rerun_id),
@@ -169,16 +183,15 @@ def build_feedback_event(
             ),
             "entity_count": len(correlation.repository_entities),
             "related_test_count": len(correlation.related_tests),
+            **(
+                {CANONICAL_RULE_IDS_FIELD: _canonical_rule_ids(correlation)}
+                if emission_policy.canonical_rule_ids
+                else {}
+            ),
         },
         provenance={
             "snapshot_id_hash": stable_hash(correlation.repository_snapshot_id),
-            "evidence_id_hashes": sorted(
-                hashed
-                for hashed in (
-                    stable_hash(value) for value in classification.evidence_ids
-                )
-                if hashed is not None
-            ),
+            "evidence_id_hashes": evidence_id_hashes,
             "classification_id_hash": (stable_hash(classification.classification_id)),
             "remediation_plan_id_hash": (stable_hash(remediation_plan_id)),
             "attempt_id_hash": stable_hash(resolution_outcome.attempt_id),
@@ -198,6 +211,24 @@ def build_feedback_event(
     validate_feedback_event(document)
     enforce_emission_policy(document, emission_policy)
     return event
+
+
+def _canonical_rule_ids(
+    correlation: RepositoryCorrelation,
+) -> list[str]:
+    """The SDK canonical rule ids of the correlated findings, and only those.
+
+    A finding id is bound to its snapshot, so it cannot join a failure to the
+    rule that caught it across revisions; the canonical rule id can. A finding
+    the SDK gave no canonical id contributes nothing: its provider rule id is
+    not a canonical identity and is never promoted to one (L9-UNKNOWN-001).
+    """
+    found: set[str] = set()
+    for reference in correlation.correlated_findings:
+        value = reference.metadata.get("canonical_rule_id")
+        if isinstance(value, str) and value:
+            found.add(value)
+    return sorted(found)
 
 
 def _pseudonymised_mechanism(

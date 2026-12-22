@@ -46,6 +46,21 @@ does not treat it as a release section; the next release dates it.
 
 ### Changed
 
+- **The failure fingerprint survives a rerun (fingerprint version 2,
+  ADR-RESOLVER-019 amended).** It hashed the raw job log and snapshot-bound
+  finding ids, so every run of one failure was a new failure and
+  `repeated_failure` could not be reached. It is now built from the category,
+  the normalised command, the matched signals, the entity and contract ids and
+  the findings' rule ids. The wire form is unchanged; a version 1 and a
+  version 2 fingerprint never compare equal.
+- **The feedback event identity names the occurrence (ADR-RESOLVER-024
+  amended).** It also hashes the classification's evidence ids (one run, one
+  job, one log), so a recurring failure is one fingerprint across several
+  events instead of one event delivered once. Event ids for a given input
+  differ from 0.7.0.
+- **The schema accepts `correlation.canonical_rule_ids`; it is not emitted
+  yet.** It is gated by `FeedbackEmissionPolicy` until the consumer confirms
+  it.
 - **The feedback workflow runs the caller's `resolver_revision`** (CI-MESH,
   docs/specs/CI-MESH-RESOLVER-REVISION.md). The hard-coded `RESOLVER_REF` is
   gone: `resolver-feedback.yml` now takes a required `resolver_revision` input

@@ -65,6 +65,13 @@ LOCAL_TESTS = (
     "&& github.base_ref != github.event.repository.default_branch)"
 )
 GATE_STEPS = ("Checkout", "Set up Python", "Install", "Phase tests")
+# RESOLVER-P6 also carries the stage-2 delegation round-trip witness
+# (ADR-RESOLVER-030, #120): one extra job that runs on a manual dispatch only,
+# against the l9-pr-repair ref the dispatch names. It is not a gate and can
+# never run on a pull request, a push or the nightly, so it costs none.
+DISPATCH_ONLY_JOBS = {"phase-6-pr-repair-delegation.yml": ("round-trip-witness",)}
+DISPATCH_INPUTS = {"phase-6-pr-repair-delegation.yml": ("pr_repair_ref",)}
+DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
 REPO_MK = ROOT / "Repo.mk"
 LINT_TEST = WORKFLOWS / "l9-lint-test.yml"
 
@@ -109,8 +116,16 @@ def test_install_is_one_resolution_of_both_pin_sources(name: str) -> None:
 def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
     workflow = _workflow(name)
     # `on` parses as True under YAML 1.1.
-    assert workflow[True] == {"pull_request": None, "workflow_dispatch": None}
-    assert list(workflow["jobs"]) == ["validate"]
+    triggers = workflow[True]
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert triggers["pull_request"] is None
+    assert tuple((triggers["workflow_dispatch"] or {}).get("inputs", {})) == (
+        DISPATCH_INPUTS.get(name, ())
+    )
+    extra = DISPATCH_ONLY_JOBS.get(name, ())
+    assert tuple(workflow["jobs"]) == ("validate", *extra)
+    for job in extra:
+        assert workflow["jobs"][job]["if"] == DISPATCH_ONLY
     assert workflow["jobs"]["validate"]["if"] == TEST_EVENTS
     assert tuple(_steps(name)) == GATE_STEPS
     assert str(_steps(name)["Phase tests"]["run"]).startswith("pytest tests/")

@@ -1,11 +1,12 @@
 """Emission switch for additive feedback fields the consumer has not accepted yet.
 
 The producer schema ``l9://resolver/intelligence-feedback-event/v1`` accepts an
-optional ``failure.mechanism`` object, and the classification category enums
+optional ``failure.mechanism`` object and an optional
+``correlation.canonical_rule_ids`` list, and the classification category enums
 accept ``code_scanning_ratchet``. The CLI accepts the absence reason
 ``subject_unbound``, which reaches the event as the free-text limitation
 ``no SDK evidence: subject_unbound``. Accepting a shape is not the same as
-sending it. All three stay off the wire (built event, outbox record, delivery) until
+sending it. All four stay off the wire (built event, outbox record, delivery) until
 Intelligence has qualified the old and new representation, deployed a
 compatible consumer and proved ingress compatibility. The switch that turns
 them on is an explicit constructor argument, never an environment variable, so
@@ -25,6 +26,7 @@ from typing import Any
 from .errors import FeedbackEmissionError
 
 MECHANISM_FIELD = "mechanism"
+CANONICAL_RULE_IDS_FIELD = "canonical_rule_ids"
 CODE_SCANNING_RATCHET = "code_scanning_ratchet"
 SUBJECT_UNBOUND = "subject_unbound"
 SUBJECT_UNBOUND_LIMITATION = f"no SDK evidence: {SUBJECT_UNBOUND}"
@@ -46,6 +48,9 @@ class FeedbackEmissionPolicy:
     failure_mechanism: bool = False
     code_scanning_ratchet_category: bool = False
     subject_unbound_absence_reason: bool = False
+    #: ``correlation.canonical_rule_ids``: the rule identities a consumer needs
+    #: to attribute a verification outcome to a rule.
+    canonical_rule_ids: bool = False
 
 
 DEFAULT_EMISSION_POLICY = FeedbackEmissionPolicy()
@@ -76,6 +81,16 @@ def enforce_emission_policy(
             "subject_unbound absence reason emission is disabled: the feedback "
             "consumer has not confirmed it accepts the limitation "
             f"'{SUBJECT_UNBOUND_LIMITATION}'"
+        )
+    correlation = document.get("correlation")
+    if (
+        isinstance(correlation, Mapping)
+        and CANONICAL_RULE_IDS_FIELD in correlation
+        and not policy.canonical_rule_ids
+    ):
+        raise FeedbackEmissionError(
+            "correlation.canonical_rule_ids emission is disabled: the feedback "
+            "consumer has not confirmed it accepts the field"
         )
     failure = document.get("failure")
     if not isinstance(failure, Mapping):

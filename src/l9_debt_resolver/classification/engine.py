@@ -109,17 +109,14 @@ class RootCauseClassifier:
         finding_ids = tuple(
             finding.finding_id for finding in correlation.correlated_findings
         )
-        fingerprint_material = {
-            "category": category,
-            "failed_command": _normalize_command(bundle.evidence.failed_command),
-            "log_hash": bundle.evidence.log_sha256,
-            "entity_ids": list(affected_entities),
-            "contract_ids": list(applicable_contracts),
-            "finding_ids": list(finding_ids),
-        }
         failure_fingerprint = namespaced_identity(
             "failure_",
-            fingerprint_material,
+            _fingerprint_material(
+                category=category,
+                failed_command=bundle.evidence.failed_command,
+                signals=signals,
+                correlation=correlation,
+            ),
         )
         classification_material = {
             "failure_fingerprint": failure_fingerprint,
@@ -227,6 +224,41 @@ class RootCauseClassifier:
 
 
 _SCORE_TIE_TOLERANCE = 1e-9
+
+FAILURE_FINGERPRINT_VERSION = 2
+
+
+def _fingerprint_material(
+    *,
+    category: str,
+    failed_command: str | None,
+    signals: tuple[ClassificationSignal, ...],
+    correlation: RepositoryCorrelation,
+) -> dict[str, Any]:
+    """What makes two observations the same failure (ADR-RESOLVER-019).
+
+    Every member is stable across reruns of one failure. The raw-log hash and
+    SDK finding ids are deliberately absent: a job log carries timestamps and
+    a finding id is bound to its snapshot, so either one made every run a new
+    failure and ADR-RESOLVER-019 could never fire. Findings contribute their
+    rule ids, which survive a new snapshot.
+    """
+    return {
+        "fingerprint_version": FAILURE_FINGERPRINT_VERSION,
+        "category": category,
+        "failed_command": _normalize_command(failed_command),
+        "signals": sorted({f"{signal.source}:{signal.signal}" for signal in signals}),
+        "entity_ids": sorted(
+            {entity.entity_id for entity in correlation.repository_entities}
+        ),
+        "contract_ids": sorted(
+            {contract.contract_id for contract in correlation.applicable_contracts}
+        ),
+        "rule_ids": sorted(
+            {finding.rule_id for finding in correlation.correlated_findings}
+        ),
+    }
+
 
 _ALLOWED_CATEGORIES = {
     "configuration",
