@@ -88,7 +88,7 @@ class WorkspaceTransaction:
             key=lambda item: item[0].as_posix(),
         ):
             original = self._originals[target].content
-            changed_lines = _changed_line_count(
+            changed_lines = changed_line_count(
                 original.decode("utf-8"),
                 updated.decode("utf-8"),
             )
@@ -213,10 +213,11 @@ def _atomic_write(path: Path, content: bytes) -> None:
             os.unlink(temporary)
 
 
-def _changed_line_count(
+def changed_line_count(
     before: str,
     after: str,
 ) -> int:
+    """Lines that differ by position; shared by proposal acceptance and apply."""
     before_lines = before.splitlines()
     after_lines = after.splitlines()
     maximum = max(len(before_lines), len(after_lines))

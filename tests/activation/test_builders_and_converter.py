@@ -492,3 +492,77 @@ async def test_delegation_service_accepts_unsupported(tmp_path: Path) -> None:
     assert updated.state == "unsupported"
     assert updated.terminal_state == "delegation_unsupported"
     assert plan is None
+
+
+# --- The request's changed-line limit is enforced when a proposal is accepted.
+
+
+async def _convert_with_line_limit(
+    tmp_path: Path, *, limit: int, replacement: str
+) -> RemediationPlan:
+    correlation, classification, _, _ = await _delegation_setup()
+    request, token_map = build_pr_repair_request(
+        repository="Quantum-L9/example",
+        repository_pseudonym_key=PSEUDONYM_KEY,
+        path_token_key=PATH_TOKEN_KEY,
+        allowed_paths=("src/app.py",),
+        classification_trace=classification,
+        correlation=correlation,
+        normalized_error_signatures=("assertion failed",),
+        maximum_changed_lines=limit,
+    )
+    assert request.constraints["maximum_changed_lines"] == limit
+    token = next(iter(token_map))
+    target = tmp_path / "src" / "app.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(FILE_TEXT, encoding="utf-8")
+    proposal = _signed_proposal(
+        request=request, classification=classification, token=token, status="proposed"
+    )
+    operation = replace(
+        proposal.operations[0],
+        replacement_text=replacement,
+        replacement_sha256=hashlib.sha256(replacement.encode("utf-8")).hexdigest(),
+    )
+    return convert_proposal_to_remediation_plan(
+        workspace_root=tmp_path,
+        request=request,
+        proposal=replace(proposal, operations=(operation,)),
+        path_token_map=token_map,
+        classification_trace=classification,
+        repository_snapshot_id="snapshot-1",
+        repository_revision="abcdef1234567",
+        validation_plan_id="validation-plan-1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_within_the_requested_line_limit_is_converted(
+    tmp_path: Path,
+) -> None:
+    plan = await _convert_with_line_limit(tmp_path, limit=1, replacement=REPLACEMENT)
+
+    assert plan.expected_changed_paths == ("src/app.py",)
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_over_the_requested_line_limit_is_refused(
+    tmp_path: Path,
+) -> None:
+    # One line becomes three, so every line below it moves: the count is the
+    # transaction's positional count, not the size of the replacement.
+    grown = "    value = 41\n    value += 1\n    return value\n"
+
+    with pytest.raises(DelegationProposalError, match="changed-line limit"):
+        await _convert_with_line_limit(tmp_path, limit=1, replacement=grown)
+
+
+@pytest.mark.asyncio
+async def test_the_line_limit_is_the_requests_not_the_policy_default(
+    tmp_path: Path,
+) -> None:
+    grown = "    value = 41\n    value += 1\n    return value\n"
+
+    plan = await _convert_with_line_limit(tmp_path, limit=500, replacement=grown)
+
+    assert plan.expected_changed_paths == ("src/app.py",)

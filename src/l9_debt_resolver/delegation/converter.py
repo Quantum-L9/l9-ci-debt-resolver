@@ -16,6 +16,7 @@ from l9_debt_resolver.remediation.models import (
 from l9_debt_resolver.remediation.policy import (
     validate_mutable_path,
 )
+from l9_debt_resolver.remediation.transaction import changed_line_count
 
 from .errors import DelegationProposalError
 from .identity import stable_hash
@@ -23,6 +24,30 @@ from .models import (
     PRRepairProposal,
     PRRepairRequest,
 )
+
+
+def _proposed_changed_lines(
+    workspace_root: Path, operations: list[ReplaceTextOperation]
+) -> int:
+    """Lines the proposal would change, counted as the transaction counts them.
+
+    Each file is read once and its operations are applied in order, exactly as
+    ``RemediationTransaction`` stages them, so acceptance and apply agree.
+    """
+    originals: dict[str, str] = {}
+    staged: dict[str, str] = {}
+    for operation in operations:
+        if operation.path not in staged:
+            text = (workspace_root.resolve() / operation.path).read_text(
+                encoding="utf-8"
+            )
+            originals[operation.path] = staged[operation.path] = text
+        staged[operation.path] = staged[operation.path].replace(
+            operation.expected_text, operation.replacement_text, 1
+        )
+    return sum(
+        changed_line_count(originals[path], staged[path]) for path in sorted(staged)
+    )
 
 
 def convert_proposal_to_remediation_plan(
@@ -108,6 +133,12 @@ def convert_proposal_to_remediation_plan(
     maximum_files = int(request.constraints["maximum_changed_files"])
     if len(expected_paths) > maximum_files:
         raise DelegationProposalError("proposal exceeds changed-file limit")
+    # The request states this limit to the delegate; acceptance holds the
+    # proposal to it. The transaction's own bound is the resolver's policy
+    # default, which a request may narrow.
+    maximum_lines = int(request.constraints["maximum_changed_lines"])
+    if _proposed_changed_lines(workspace_root, operations) > maximum_lines:
+        raise DelegationProposalError("proposal exceeds changed-line limit")
     plan_material = {
         "proposal_id": proposal.proposal_id,
         "classification_id": (classification.classification_id),

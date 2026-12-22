@@ -83,7 +83,10 @@ executor, verification and push path are removed does `delegation_status` move t
    contract id and P3 cannot observe a contract-id delta (route SDK-EVAL-API).
    It fails closed and rolls back. See
    `docs/campaigns/ci-learning-mesh/REPAIR-LOOP.md`, finding F-2.
-3. **Stage 3, not started.** PR_Repair's executor, verification and push path
-   remain, so `delegation_status` stays `unsupported`. Its `reason` field says
-   this rather than the earlier "no delegate implements" text, which stage 1
-   made untrue.
+3. **Stage 3, amended and not met.** ADR-RESOLVER-030 Amendment 1 (2026-12-22)
+   no longer requires PR_Repair to remove its executor, verification and push
+   path (owner decisions FO-22 and D3). It requires a signed round trip
+   witnessed on the deployed path, PR_Repair's own loop shown inert on it, and
+   a request contract that carries evidence identity. None of the three is
+   witnessed, so `delegation_status` stays `unsupported`, and its `reason`
+   field says so.

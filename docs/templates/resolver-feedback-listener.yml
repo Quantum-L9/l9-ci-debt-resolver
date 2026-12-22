@@ -7,8 +7,10 @@
 # List every workflow whose failures should produce feedback. A workflow that is
 # not listed here fails silently from the resolver's point of view.
 #
-# Pin the called workflow to the resolver commit that introduced it (the merge
-# SHA of the reusable-workflow PR). Bump the pin deliberately.
+# Pin the called workflow to a resolver commit (a full 40-character SHA) and
+# pass the same SHA as `resolver_revision`: the reusable workflow requires it,
+# rejects anything that is not 40 hex characters, and installs the resolver at
+# exactly that commit. The two must be equal. Bump them together, deliberately.
 name: RESOLVER Feedback Listener
 on:
   workflow_run:
@@ -36,4 +38,7 @@ jobs:
     with:
       run-id: ${{ github.event.workflow_run.id }}
       attempt-number: ${{ github.event.workflow_run.run_attempt }}
-    secrets: inherit
+      resolver_revision: <RESOLVER_MERGE_SHA>
+    secrets:
+      L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+      L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}

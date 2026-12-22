@@ -73,12 +73,12 @@ def test_diagnosis_service_reexports_runtime() -> None:
 def test_resolver_capabilities_shape() -> None:
     capabilities = resolver_capabilities()
     assert capabilities == capabilities_module.resolver_capabilities()
-    assert capabilities["schema_version"] == "l9.resolver-capabilities/v1"
+    assert capabilities["schema_version"] == "l9.resolver-capabilities/v2"
     assert capabilities["phase"] == "RESOLVER-P6"
     grants = capabilities["capabilities"]
     # Unsupported, not merely restricted: ADR-RESOLVER-030 grants the capability
-    # only after PR_Repair's own executor, verification and push path are
-    # removed (stage 3).
+    # only at stage 3 as amended (Amendment 1): a witnessed signed round trip
+    # on the deployed path with PR_Repair's own loop shown inert.
     assert grants["PR_Repair_delegation"] is False
     assert grants["automatic_merge"] is False
     assert grants["PR_Repair_push_authority"] is False
@@ -90,9 +90,10 @@ def test_pr_repair_delegation_is_reported_unsupported() -> None:
     """The resolver must not advertise delegation before ADR-RESOLVER-030 stage 3.
 
     The protocol is built on this side and l9-pr-repair implements the proposer
-    (stage 1); an isolated round trip is witnessed (stage 2). PR_Repair still
-    carries its own executor, verification and push path, so the resolver keeps
-    reporting delegation unsupported, and says why.
+    (stage 1); an isolated round trip is witnessed (stage 2). Stage 3 as amended
+    (a signed round trip on the deployed path, PR_Repair's own loop inert on it)
+    is not met, so the resolver keeps reporting delegation unsupported, and says
+    why.
     """
     status = resolver_capabilities()["delegation_status"]
     assert status["status"] == "unsupported"
@@ -100,6 +101,7 @@ def test_pr_repair_delegation_is_reported_unsupported() -> None:
     assert status["proposal_contract"] == "l9.pr-repair-proposal/v1"
     assert status["repair_authority"] == "l9-ci-debt-resolver"
     assert "stage 3" in status["reason"]
+    assert "deployed path" in status["reason"]
 
 
 def test_pr_repair_holds_no_authority_grant() -> None:
