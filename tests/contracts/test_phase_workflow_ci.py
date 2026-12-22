@@ -72,6 +72,9 @@ GATE_STEPS = ("Checkout", "Set up Python", "Install", "Phase tests")
 DISPATCH_ONLY_JOBS = {"phase-6-pr-repair-delegation.yml": ("round-trip-witness",)}
 DISPATCH_INPUTS = {"phase-6-pr-repair-delegation.yml": ("pr_repair_ref",)}
 DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
+# TEST_EVENTS never holds on a pull request into main, so no phase workflow
+# starts there: before, each one started only to skip its job.
+STACKED_PULL_REQUEST = {"branches-ignore": ["main"]}
 REPO_MK = ROOT / "Repo.mk"
 LINT_TEST = WORKFLOWS / "l9-lint-test.yml"
 
@@ -118,7 +121,7 @@ def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
     # `on` parses as True under YAML 1.1.
     triggers = workflow[True]
     assert set(triggers) == {"pull_request", "workflow_dispatch"}
-    assert triggers["pull_request"] is None
+    assert triggers["pull_request"] == STACKED_PULL_REQUEST
     assert tuple((triggers["workflow_dispatch"] or {}).get("inputs", {})) == (
         DISPATCH_INPUTS.get(name, ())
     )
