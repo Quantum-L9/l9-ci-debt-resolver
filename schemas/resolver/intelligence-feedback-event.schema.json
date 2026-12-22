@@ -317,6 +317,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100000
+        },
+        "canonical_rule_ids": {
+          "description": "Optional. The SDK canonical rule ids of the correlated findings. A finding id is bound to its snapshot; a canonical rule id is not, so it is what joins a failure to the rule that caught it across revisions. Findings with no canonical rule id contribute nothing. Emission is off by default: the resolver does not put this list on the wire until the consumer has confirmed it accepts it.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$"
+          },
+          "uniqueItems": true
         }
       }
     },

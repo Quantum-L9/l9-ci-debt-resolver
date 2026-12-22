@@ -373,12 +373,13 @@ def test_one_bundle_is_built_exactly_as_before(tmp_path: Path) -> None:
     _validate(event)
 
 
-def test_same_fingerprint_bundles_are_published_with_one_event_id(
+def test_same_fingerprint_bundles_are_two_events_with_one_fingerprint(
     tmp_path: Path,
 ) -> None:
-    # Same log and command, different job: one failure fingerprint. Each bundle
-    # is still built and published; the shared event_id is what lets the
-    # ingress collapse them, and the builder (not this workflow) owns that.
+    # Same log and command, different job: one failure fingerprint, and one
+    # event per observed job (ADR-RESOLVER-024, amended 2026-12-22). The shared
+    # fingerprint is what relates them; the event id names the occurrence, so
+    # the same failure on a later run is not dropped as a duplicate delivery.
     job = _Job(
         tmp_path,
         [
@@ -390,7 +391,8 @@ def test_same_fingerprint_bundles_are_published_with_one_event_id(
 
     events = job.published_events()
     assert len(events) == 2
-    assert len({event["event_id"] for event in events}) == 1
+    assert len({event["failure"]["fingerprint"] for event in events}) == 1
+    assert len({event["event_id"] for event in events}) == 2
 
 
 def test_zero_bundles_publish_nothing_and_report_unusable(tmp_path: Path) -> None:
