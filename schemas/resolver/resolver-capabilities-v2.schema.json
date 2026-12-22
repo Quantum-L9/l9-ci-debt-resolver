@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "l9://resolver/resolver-capabilities/v2",
+  "title": "L9 Resolver Capabilities v2",
+  "description": "The document resolver_capabilities() emits. v1 fixed phase to RESOLVER-P0 and had no delegation_status, so the current document never conformed to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "capabilities",
+    "delegation_status",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "l9.resolver-capabilities/v2"
+    },
+    "phase": {
+      "type": "string",
+      "pattern": "^RESOLVER-P[0-9]+$"
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "PR_Repair_delegation",
+        "automatic_merge"
+      ],
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "delegation_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason",
+        "request_contract",
+        "proposal_contract",
+        "repair_authority",
+        "inert_transports"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "unsupported",
+            "supported"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_contract": {
+          "type": "string",
+          "pattern": "^l9\\.pr-repair-request/v[0-9]+$"
+        },
+        "proposal_contract": {
+          "type": "string",
+          "pattern": "^l9\\.pr-repair-proposal/v[0-9]+$"
+        },
+        "repair_authority": {
+          "const": "l9-ci-debt-resolver"
+        },
+        "inert_transports": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "delegation_status": {
+          "properties": {
+            "status": {
+              "const": "supported"
+            }
+          }
+        },
+        "capabilities": {
+          "properties": {
+            "PR_Repair_delegation": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "delegation_status": {
+          "properties": {
+            "status": {
+              "const": "unsupported"
+            }
+          }
+        },
+        "capabilities": {
+          "properties": {
+            "PR_Repair_delegation": {
+              "const": false
+            }
+          }
+        }
+      }
+    }
+  ]
+}
