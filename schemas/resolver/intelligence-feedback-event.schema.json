@@ -48,6 +48,11 @@
       "type": "string",
       "pattern": "^repository_[0-9a-f]{64}$"
     },
+    "subject_pseudonym": {
+      "description": "The repository the failed job evaluated, keyed like repository_pseudonym, which stays the repository whose run failed. Present only when the evidence names it, and only once the consumer reads it.",
+      "type": "string",
+      "pattern": "^repository_[0-9a-f]{64}$"
+    },
     "provider": {
       "type": "string",
       "minLength": 1,

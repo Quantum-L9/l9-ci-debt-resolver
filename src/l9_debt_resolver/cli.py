@@ -303,6 +303,19 @@ def _feedback_attempt_number(bundle: EvidenceBundle, requested: int | None) -> i
     return attempt
 
 
+def _evaluated_repository(bundle: EvidenceBundle) -> str | None:
+    """The repository the failed job evaluated, when the evidence names one.
+
+    A central run judges other repositories from its own, so this is not always
+    the repository whose run failed (FW-D7). Acquisition records it from the
+    job's log, and correlation refuses a record that log does not bear out, so
+    call this after correlation.
+    """
+    provenance = getattr(bundle.evidence, "artifact_provenance", None)
+    subject = provenance.get("subject") if isinstance(provenance, dict) else None
+    return subject["repository"] if isinstance(subject, dict) else None
+
+
 def _feedback_sdk_knowledge(arguments: argparse.Namespace) -> SDKKnowledgeProvider:
     if arguments.no_sdk_evidence is not None:
         if arguments.sdk_knowledge_for_head or arguments.sdk_knowledge_commit:
@@ -1192,6 +1205,7 @@ def main() -> int:
         )
         event = build_feedback_event(
             repository=arguments.repository,
+            subject_repository=_evaluated_repository(bundle),
             pseudonym_key=key.encode("utf-8"),
             provider=arguments.provider,
             resolver_version=version("l9-ci-debt-resolver"),

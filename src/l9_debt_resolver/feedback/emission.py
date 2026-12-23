@@ -1,12 +1,13 @@
 """Emission switch for additive feedback fields the consumer has not accepted yet.
 
 The producer schema ``l9://resolver/intelligence-feedback-event/v1`` accepts an
-optional ``failure.mechanism`` object and an optional
-``correlation.canonical_rule_ids`` list, and the classification category enums
-accept ``code_scanning_ratchet``. The CLI accepts the absence reason
+optional ``failure.mechanism`` object, an optional
+``correlation.canonical_rule_ids`` list and an optional ``subject_pseudonym``,
+and the classification category enums accept ``code_scanning_ratchet``. The CLI
+accepts the absence reason
 ``subject_unbound``, which reaches the event as the free-text limitation
 ``no SDK evidence: subject_unbound``. Accepting a shape is not the same as
-sending it. All four stay off the wire (built event, outbox record, delivery) until
+sending it. All five stay off the wire (built event, outbox record, delivery) until
 Intelligence has qualified the old and new representation, deployed a
 compatible consumer and proved ingress compatibility. The switch that turns
 them on is an explicit constructor argument, never an environment variable, so
@@ -27,6 +28,7 @@ from .errors import FeedbackEmissionError
 
 MECHANISM_FIELD = "mechanism"
 CANONICAL_RULE_IDS_FIELD = "canonical_rule_ids"
+SUBJECT_PSEUDONYM_FIELD = "subject_pseudonym"
 CODE_SCANNING_RATCHET = "code_scanning_ratchet"
 SUBJECT_UNBOUND = "subject_unbound"
 SUBJECT_UNBOUND_LIMITATION = f"no SDK evidence: {SUBJECT_UNBOUND}"
@@ -51,6 +53,10 @@ class FeedbackEmissionPolicy:
     #: ``correlation.canonical_rule_ids``: the rule identities a consumer needs
     #: to attribute a verification outcome to a rule.
     canonical_rule_ids: bool = False
+    #: ``subject_pseudonym``: the repository a central run's job evaluated. A
+    #: consumer that does not read it files the failure under the run's own
+    #: repository, for good: it keeps no payload to correct that from.
+    subject_pseudonym: bool = False
 
 
 DEFAULT_EMISSION_POLICY = FeedbackEmissionPolicy()
@@ -81,6 +87,11 @@ def enforce_emission_policy(
             "subject_unbound absence reason emission is disabled: the feedback "
             "consumer has not confirmed it accepts the limitation "
             f"'{SUBJECT_UNBOUND_LIMITATION}'"
+        )
+    if SUBJECT_PSEUDONYM_FIELD in document and not policy.subject_pseudonym:
+        raise FeedbackEmissionError(
+            "subject_pseudonym emission is disabled: the feedback consumer has "
+            "not confirmed it reads the field"
         )
     correlation = document.get("correlation")
     if (

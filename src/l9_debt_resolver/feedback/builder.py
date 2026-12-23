@@ -76,6 +76,7 @@ def build_feedback_event(
     remediation_plan_id: str | None,
     emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
     mechanism: GateMechanism | None = None,
+    subject_repository: str | None = None,
 ) -> FeedbackEvent:
     classification = classification_trace
     event_type = TERMINAL_EVENT_TYPES.get(
@@ -205,6 +206,14 @@ def build_feedback_event(
                     *resolution_outcome.limitations,
                 }
             )
+        ),
+        subject_pseudonym=(
+            repository_pseudonym(
+                repository=subject_repository,
+                pseudonym_key=pseudonym_key,
+            )
+            if subject_repository is not None and emission_policy.subject_pseudonym
+            else None
         ),
     )
     document = event.as_dict()

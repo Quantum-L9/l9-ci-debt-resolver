@@ -23,6 +23,7 @@ from l9_debt_resolver.correlation.models import RepositoryCorrelation
 from l9_debt_resolver.feedback.builder import build_feedback_event
 from l9_debt_resolver.feedback.emission import (
     CANONICAL_RULE_IDS_FIELD,
+    SUBJECT_PSEUDONYM_FIELD,
     FeedbackEmissionPolicy,
     enforce_emission_policy,
 )
@@ -166,3 +167,18 @@ def test_the_schema_declares_the_rule_id_list_as_optional() -> None:
 
     assert CANONICAL_RULE_IDS_FIELD in correlation["properties"]
     assert CANONICAL_RULE_IDS_FIELD not in correlation["required"]
+
+
+def test_a_document_naming_a_subject_is_refused_while_the_gate_is_off() -> None:
+    subject_on = FeedbackEmissionPolicy(subject_pseudonym=True)
+    named = _build(
+        run_id="1", subject_repository="Acme/other", emission_policy=subject_on
+    ).as_dict()
+    SchemaValidator(schema_root() / SCHEMA).validate(named)
+
+    with pytest.raises(FeedbackEmissionError, match="subject_pseudonym"):
+        enforce_emission_policy(named)
+
+    # Evidence that names no subject says nothing, rather than naming the host.
+    unnamed = _build(run_id="1", emission_policy=subject_on).as_dict()
+    assert SUBJECT_PSEUDONYM_FIELD not in unnamed
