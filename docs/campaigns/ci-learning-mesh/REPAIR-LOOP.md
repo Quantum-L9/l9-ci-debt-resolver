@@ -74,7 +74,7 @@ Witness run, local, 2026-12-21. Revisions: resolver lane branch `0affd21` + work
 | P3 re-entry (`remediate-offline`) | edit applied, validation rejected, rolled back. See F-2. |
 | Second attempt of the same effective edit | refused: `repeated_or_empty_remediation`; workspace unchanged |
 
-Native CI evidence: run `round-trip-witness` by dispatch once the pr-repair lane PR merges (`pr_repair_ref: main`). Until then, dispatch it with the pr-repair lane branch as the ref.
+Native CI evidence: run `round-trip-witness` by dispatch. It takes no input: it runs the reviewed l9-pr-repair commit written in `.github/workflows/phase-6-pr-repair-delegation.yml`. To witness another l9-pr-repair revision, move that commit by pull request once the revision is on l9-pr-repair's main (`docs/specs/RES-WITNESS-CHECKOUT.md`, "Moving the pin"); before that, run the script locally.
 
 ## U3 — evidence
 

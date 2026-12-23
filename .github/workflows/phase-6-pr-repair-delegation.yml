@@ -6,11 +6,6 @@ on:
   pull_request:
     branches-ignore: [main]
   workflow_dispatch:
-    inputs:
-      pr_repair_ref:
-        description: "l9-pr-repair ref the round-trip witness runs against"
-        required: false
-        default: main
 
 permissions:
   contents: read
@@ -51,9 +46,10 @@ jobs:
     # resolver builds, answered by l9-pr-repair's own `propose` command,
     # verified by `accept-proposal` and re-entered through P3. Isolated and
     # offline (scripts/witness/delegation_round_trip.sh): synthetic workspace,
-    # keys generated per run, no remote effect. Dispatch only, so it runs
-    # against an explicit l9-pr-repair ref. Both repositories are public, so
-    # the second checkout needs no credential.
+    # keys generated per run, no remote effect. Dispatch only. It runs
+    # l9-pr-repair's code, so that revision is a reviewed commit written below
+    # and never a dispatch input. Both repositories are public, so the second
+    # checkout needs no credential.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -66,7 +62,9 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: Quantum-L9/l9-pr-repair
-          ref: ${{ inputs.pr_repair_ref }}
+          # A commit on l9-pr-repair's main. A pull request here moves it
+          # (docs/specs/RES-WITNESS-CHECKOUT.md, "Moving the pin").
+          ref: 9c2531b0ce06ab50db9be0650b8c2d690e7a84ed  # v0.5.0
           path: .witness/l9-pr-repair
           persist-credentials: false
       - name: Set up Python

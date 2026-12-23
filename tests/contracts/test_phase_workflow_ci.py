@@ -18,10 +18,15 @@ docs/specs/RES-CI-DEDUP.md): every main push ran the identical full suite, with
 the identical install and coverage floor, in all seven workflows. It now runs
 once, in RESOLVER-P0 Foundation, the full-suite owner. Every other gate stays in
 every workflow, and the owner keeps its condition and its 85% floor.
+
+Amended (RES-WITNESS-CHECKOUT, 2026-12-23): no phase workflow chooses what it
+checks out at run time. RESOLVER-P6 took an l9-pr-repair ref as a dispatch input
+and ran that checkout's code in the default branch's cache scope.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -67,10 +72,9 @@ LOCAL_TESTS = (
 GATE_STEPS = ("Checkout", "Set up Python", "Install", "Phase tests")
 # RESOLVER-P6 also carries the stage-2 delegation round-trip witness
 # (ADR-RESOLVER-030, #120): one extra job that runs on a manual dispatch only,
-# against the l9-pr-repair ref the dispatch names. It is not a gate and can
+# against the l9-pr-repair commit the workflow names. It is not a gate and can
 # never run on a pull request, a push or the nightly, so it costs none.
 DISPATCH_ONLY_JOBS = {"phase-6-pr-repair-delegation.yml": ("round-trip-witness",)}
-DISPATCH_INPUTS = {"phase-6-pr-repair-delegation.yml": ("pr_repair_ref",)}
 DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
 # TEST_EVENTS never holds on a pull request into main, so no phase workflow
 # starts there: before, each one started only to skip its job.
@@ -122,9 +126,7 @@ def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
     triggers = workflow[True]
     assert set(triggers) == {"pull_request", "workflow_dispatch"}
     assert triggers["pull_request"] == STACKED_PULL_REQUEST
-    assert tuple((triggers["workflow_dispatch"] or {}).get("inputs", {})) == (
-        DISPATCH_INPUTS.get(name, ())
-    )
+    assert triggers["workflow_dispatch"] is None, "a dispatch takes no input"
     extra = DISPATCH_ONLY_JOBS.get(name, ())
     assert tuple(workflow["jobs"]) == ("validate", *extra)
     for job in extra:
@@ -133,6 +135,78 @@ def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
     assert tuple(_steps(name)) == GATE_STEPS
     assert str(_steps(name)["Phase tests"]["run"]).startswith("pytest tests/")
     assert "continue-on-error" not in str(workflow)
+
+
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# Any command that can bring another revision into the job. No phase workflow
+# needs one, so none is allowed: a run step is not a way around the check below.
+FETCHES_A_REVISION = re.compile(
+    r"\bgit\b[^\n;|&]*\s(clone|fetch|pull|checkout|switch|reset|worktree|submodule)\b"
+    r"|\bgh\s+(pr\s+checkout|repo\s+(clone|sync))\b"
+)
+
+
+def _unreviewed_checkouts(workflow: dict[Any, Any]) -> list[str]:
+    """Steps whose checked-out repository or revision is not fixed in the file.
+
+    Any expression is refused, not only `inputs.*` and `github.event.*`: a value
+    passed on through `env`, a step output or a job output is the same choice.
+    """
+    found: list[str] = []
+    for job_name, job in workflow["jobs"].items():
+        for index, step in enumerate(job.get("steps", [])):
+            where = f"{job_name}[{index}]"
+            options = step.get("with") or {}
+            for key in ("ref", "repository"):
+                if "${{" in str(options.get(key, "")):
+                    found.append(f"{where}: {key} is {options[key]}")
+            if "repository" in options and not FULL_SHA.fullmatch(
+                str(options.get("ref", ""))
+            ):
+                found.append(f"{where}: another repository without a full commit")
+            if FETCHES_A_REVISION.search(str(step.get("run", ""))):
+                found.append(f"{where}: run step fetches a revision")
+    return found
+
+
+@pytest.mark.parametrize(
+    "name", sorted(path.name for path in WORKFLOWS.glob("phase-*.yml"))
+)
+def test_no_phase_workflow_checks_out_a_revision_chosen_at_run_time(name: str) -> None:
+    assert _unreviewed_checkouts(_workflow(name)) == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        # RESOLVER-P6 as it was at 3c80143b.
+        {
+            "uses": "actions/checkout@v4",
+            "with": {
+                "repository": "Quantum-L9/l9-pr-repair",
+                "ref": "${{ inputs.pr_repair_ref }}",
+            },
+        },
+        {
+            "uses": "actions/checkout@v4",
+            "with": {"ref": "${{ github.event.pull_request.head.sha }}"},
+        },
+        {"uses": "actions/checkout@v4", "with": {"ref": "${{ env.TARGET }}"}},
+        {
+            "uses": "actions/checkout@v4",
+            "with": {"repository": "Quantum-L9/l9-pr-repair", "ref": "main"},
+        },
+        {
+            "uses": "actions/checkout@v4",
+            "with": {"repository": "Quantum-L9/l9-pr-repair"},
+        },
+        {"run": 'git -C .witness/l9-pr-repair checkout "$TARGET"'},
+        {"run": 'git clone --branch "$TARGET" https://example.invalid/repo'},
+        {"run": 'gh pr checkout "$NUMBER"'},
+    ],
+)
+def test_the_checkout_rule_refuses_known_bad_steps(step: dict[str, Any]) -> None:
+    assert _unreviewed_checkouts({"jobs": {"job": {"steps": [step]}}})
 
 
 def _recipe(target: str) -> list[str]:
