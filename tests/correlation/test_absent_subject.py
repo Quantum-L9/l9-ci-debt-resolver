@@ -20,6 +20,7 @@ bundle fixtures are the ones `test_subject_binding.py` documents.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import sys
 from pathlib import Path
@@ -32,6 +33,9 @@ from l9_debt_resolver.acquisition.subject import SubjectBindingError
 from l9_debt_resolver.cli import AbsentSDKKnowledge
 from l9_debt_resolver.contracts.schema import SchemaValidator, schema_root
 from l9_debt_resolver.correlation.service import RepositoryCorrelationService
+from l9_debt_resolver.feedback.builder import build_feedback_event
+from l9_debt_resolver.feedback.emission import FeedbackEmissionPolicy
+from l9_debt_resolver.feedback.identity import repository_pseudonym
 from l9_debt_resolver.sdk.errors import SnapshotMismatchError
 
 from .test_subject_binding import (
@@ -66,9 +70,7 @@ class TestAbsenceWithExplicitSubject:
             for item in correlation.limitations
         )
 
-    def test_build_feedback_event_publishes_the_absence(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    def _event(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
         evidence = _bundle(JOB_LOG, _provenance())
         document = {
             "schema_version": "l9.evidence-bundle/v1",
@@ -105,11 +107,40 @@ class TestAbsenceWithExplicitSubject:
         )
 
         assert cli.main() == 0
-        event = json.loads(output.read_text(encoding="utf-8"))
+        event: dict[str, Any] = json.loads(output.read_text(encoding="utf-8"))
+        return event
+
+    def test_build_feedback_event_publishes_the_absence(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        event = self._event(monkeypatch, tmp_path)
         assert "no SDK evidence: artifact_expired" in event["limitations"]
         # The execution identity stays the Core run's: one attempt, and the
         # event is keyed to the host repository passed as --repository.
         assert event["failure"]["attempt_number"] == 1
+
+    def test_the_event_names_the_scanned_repository_apart_from_the_run(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A real central run: Core's job, another repository's findings."""
+        key = ("k" * 32).encode()
+        host = repository_pseudonym(repository=HOST, pseudonym_key=key)
+        before = self._event(monkeypatch, tmp_path)
+        assert "subject_pseudonym" not in before, "off until the consumer reads it"
+        monkeypatch.setattr(
+            cli,
+            "build_feedback_event",
+            functools.partial(
+                build_feedback_event,
+                emission_policy=FeedbackEmissionPolicy(subject_pseudonym=True),
+            ),
+        )
+        event = self._event(monkeypatch, tmp_path)
+        assert event["repository_pseudonym"] == host
+        assert event["subject_pseudonym"] == repository_pseudonym(
+            repository=SUBJECT, pseudonym_key=key
+        )
+        assert event["event_id"] == before["event_id"]
 
 
 class TestSuppliedKnowledgeUnchanged:

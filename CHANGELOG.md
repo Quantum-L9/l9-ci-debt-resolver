@@ -6,6 +6,13 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+### Added
+
+- A feedback event can name the repository a central run's job evaluated, as
+  `subject_pseudonym` (ADR-RESOLVER-024, amendment of 2026-12-23).
+  `repository_pseudonym` stays the repository whose run failed (FW-D7). Off by
+  default until the deployed consumer reads it.
+
 ## 0.9.0 - 2026-12-23
 
 A minor release in the 0.x series: the delegation request contract changes (v1

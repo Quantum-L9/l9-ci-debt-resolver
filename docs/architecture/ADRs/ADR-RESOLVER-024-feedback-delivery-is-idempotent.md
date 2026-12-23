@@ -31,3 +31,22 @@ until the consumer confirms it (`feedback.emission.FeedbackEmissionPolicy`).
 Not in this amendment: naming the evaluated subject of a central run on the
 event. `repository_pseudonym` stays the execution identity (operator decision
 FW-D7: the subject never replaces it).
+
+## Amendment (2026-12-23): the event can name the evaluated subject
+
+On the first night with run-stable fingerprints, all thirteen failure events
+named one repository: Core, which ran the jobs. Nine of them were findings of
+nine different repositories. A consumer that asks where a failure recurs saw one
+repository failing nine times.
+
+FW-D7 keeps the two identities distinct and explicit, so the event gets a second
+field, `subject_pseudonym`, and `repository_pseudonym` keeps its meaning. The
+value is the explicit subject acquisition records from the job's log, under the
+same key, so it equals the pseudonym that repository's finding bundles carry. A
+job whose evidence names no subject, such as Core's full-suite jobs today, has no
+such field: nothing is inferred from a job name.
+
+It is not part of the event identity, which the evidence ids already settle. It
+stays off the wire until the deployed consumer reads it. A consumer that ignored
+it would file the failure under the wrong repository for good, because it keeps
+only a digest of the event.
