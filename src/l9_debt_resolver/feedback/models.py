@@ -34,6 +34,9 @@ class FeedbackEvent:
     correlation: dict[str, Any]
     provenance: dict[str, Any]
     limitations: tuple[str, ...]
+    #: The repository the failed job evaluated, when the evidence names it.
+    #: ``repository_pseudonym`` is the one whose run failed (FW-D7).
+    subject_pseudonym: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +54,11 @@ class FeedbackEvent:
             "correlation": self.correlation,
             "provenance": self.provenance,
             "limitations": list(self.limitations),
+            **(
+                {}
+                if self.subject_pseudonym is None
+                else {"subject_pseudonym": self.subject_pseudonym}
+            ),
         }
 
 
