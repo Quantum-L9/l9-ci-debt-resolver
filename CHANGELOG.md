@@ -6,6 +6,12 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-23
+
+A minor release in the 0.x series: the delegation request contract changes (v1
+to v2). Its counterpart is `l9-pr-repair` 0.5.0. The feedback path that runs in
+production is unchanged.
+
 ### Changed
 
 - **`l9.pr-repair-request/v2` replaces v1** (ADR-RESOLVER-030 Amendment 2). The

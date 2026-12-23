@@ -215,7 +215,7 @@ wheels = [
 
 [[package]]
 name = "l9-ci-debt-resolver"
-version = "0.8.0"
+version = "0.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
