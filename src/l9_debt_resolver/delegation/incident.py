@@ -19,7 +19,13 @@ from l9_debt_resolver.feedback.identity import repository_pseudonym
 from l9_debt_resolver.runtime.correlation_service import ResolverCorrelationRuntime
 from l9_debt_resolver.sdk.protocol import SDKKnowledgeProvider
 
-from .identity import request_id, stable_hash
+from .identity import (
+    evidence_id_hashes,
+    request_id,
+    request_identity_material,
+    stable_hash,
+)
+from .models import REQUEST_CONTRACT
 from .privacy import validate_request
 
 OBSERVATION_CONTRACT = "l9.incident-observation/v1"
@@ -65,7 +71,7 @@ async def observe(
     if not (
         bundle["schema_version"] == "l9.evidence-bundle/v1"
         and result["schema_version"] == "l9.correlation-classification-result/v1"
-        and request["schema_version"] == "l9.pr-repair-request/v1"
+        and request["schema_version"] == REQUEST_CONTRACT
         and e["authority_class"] == "RUNTIME_LOG"
         and e["log_completeness"] == "complete"
         and e["log_size_bytes"] > 0
@@ -76,6 +82,7 @@ async def observe(
         and e["evidence_id"]
         and link["evidence_id"] == e["evidence_id"]
         and c["evidence_ids"] == [e["evidence_id"]]
+        and info["evidence_id_hashes"] == evidence_id_hashes(c["evidence_ids"])
         and c["repository_snapshot_id"]
         and link["repository_snapshot_id"] == c["repository_snapshot_id"]
         and snapshot == ctx["snapshot_id_hash"]
@@ -99,13 +106,14 @@ async def observe(
     ):
         raise ValueError("incomplete or mismatched local evidence")
     expected = request_id(
-        {
-            "repository_pseudonym": repo,
-            "failure_fingerprint": c["failure_fingerprint"],
-            "snapshot_id_hash": snapshot,
-            "classification_id_hash": stable_hash(c["classification_id"]),
-            "allowed_path_tokens": sorted(ctx["allowed_path_tokens"]),
-        }
+        request_identity_material(
+            repository_pseudonym=repo,
+            failure_fingerprint=c["failure_fingerprint"],
+            snapshot_id_hash=snapshot,
+            classification_id=c["classification_id"],
+            evidence_hashes=info["evidence_id_hashes"],
+            allowed_path_tokens=ctx["allowed_path_tokens"],
+        )
     )
     signals = sorted(
         {

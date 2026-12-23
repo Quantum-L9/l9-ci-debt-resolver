@@ -15,10 +15,12 @@ from l9_debt_resolver.feedback.identity import (
 from .errors import DelegationNotEligibleError
 from .identity import (
     callback_id,
+    evidence_id_hashes,
     new_nonce,
     path_token,
     request_id,
     request_idempotency_key,
+    request_identity_material,
     stable_hash,
 )
 from .models import PRRepairRequest
@@ -72,13 +74,15 @@ def build_pr_repair_request(
         repository=repository,
         pseudonym_key=(repository_pseudonym_key),
     )
-    identity_material = {
-        "repository_pseudonym": repository_id,
-        "failure_fingerprint": (classification.failure_fingerprint),
-        "snapshot_id_hash": stable_hash(correlation.repository_snapshot_id),
-        "classification_id_hash": stable_hash(classification.classification_id),
-        "allowed_path_tokens": sorted(token_map),
-    }
+    evidence_hashes = evidence_id_hashes(classification.evidence_ids)
+    identity_material = request_identity_material(
+        repository_pseudonym=repository_id,
+        failure_fingerprint=classification.failure_fingerprint,
+        snapshot_id_hash=stable_hash(correlation.repository_snapshot_id),
+        classification_id=classification.classification_id,
+        evidence_hashes=evidence_hashes,
+        allowed_path_tokens=token_map,
+    )
     request_identifier = request_id(identity_material)
     callback_identifier = callback_id(
         {
@@ -99,6 +103,7 @@ def build_pr_repair_request(
             "normalized_error_signatures": list(
                 sorted(set(normalized_error_signatures))[:25]
             ),
+            "evidence_id_hashes": evidence_hashes,
         },
         repository_context={
             "snapshot_id_hash": stable_hash(correlation.repository_snapshot_id),

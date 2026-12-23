@@ -90,22 +90,23 @@ evidence_args=(
 "${RESOLVER[@]}" observe-incident "${evidence_args[@]}" \
   --error-signature "$SIGNATURE" \
   --request-output "$OUT/request.json"
-pass "resolver built l9.pr-repair-request/v1 $(jq -r .request_id "$OUT/request.json")"
+pass "resolver built l9.pr-repair-request/v2 $(jq -r .request_id "$OUT/request.json")"
 
-# 2. l9-pr-repair answers it. The operation names the request's path token and
-#    the exact bytes it expects; it never sees the path itself.
-#    Known gap (REPAIR-LOOP finding F-1): the converter accepts an operation only
-#    when it cites the SHA-256 of a local evidence id, and l9.pr-repair-request/v1
-#    carries no evidence identity. The caller supplies it here from the local
-#    evidence bundle, exactly as the resolver's own acceptance tests do.
-jq -n --arg token "$(jq -r '.repository_context.allowed_path_tokens[0]' "$OUT/request.json")" \
-  --arg file "$FILE_SHA" --arg text "$FRAGMENT_SHA" --arg replacement "$REPLACEMENT"$'\n' \
-  --arg evidence "$(jq -j '.evidence.evidence_id' "$FIXTURES/evidence-bundle.json" | sha256sum | cut -d' ' -f1)" \
-  '[{path_token: $token, expected_file_sha256: $file, expected_text_sha256: $text,
-     replacement_text: $replacement,
-     evidence_id_hashes: [$evidence],
-     justification: "replace the rejected legacy default with the accepted value"}]' \
-  >"$WORK/operations.json"
+# 2. l9-pr-repair answers it. The operation names the request's path token, the
+#    exact bytes it expects and the evidence the request states; it never sees
+#    the path or the evidence itself. Token and evidence hash both come from the
+#    request, so nothing the delegate needs is supplied on the side.
+operations() { # $1 request, $2 evidence hash to cite
+  jq -n --arg token "$(jq -r '.repository_context.allowed_path_tokens[0]' "$1")" \
+    --arg file "$FILE_SHA" --arg text "$FRAGMENT_SHA" --arg replacement "$REPLACEMENT"$'\n' \
+    --arg evidence "$2" \
+    '[{path_token: $token, expected_file_sha256: $file, expected_text_sha256: $text,
+       replacement_text: $replacement,
+       evidence_id_hashes: [$evidence],
+       justification: "replace the rejected legacy default with the accepted value"}]'
+}
+stated_evidence() { jq -er '.classification.evidence_id_hashes[0]' "$1"; }
+operations "$OUT/request.json" "$(stated_evidence "$OUT/request.json")" >"$WORK/operations.json"
 
 propose() { # $1 output, $2 callback key
   PR_REPAIR_CALLBACK_KEY=$2 "${PR_REPAIR[@]}" propose --request "$OUT/request.json" \
@@ -140,6 +141,20 @@ refused() { # $1 label, then the command; the command must fail and write no pla
   fi
   pass "refused: $label ($(tail -n1 "$WORK/refusal.out"))"
 }
+
+# 2b. An operation citing evidence the request does not state is never signed.
+operations "$OUT/request.json" "$(printf 'another evidence identity' | sha256sum | cut -d' ' -f1)" \
+  >"$WORK/uncited-operations.json"
+if PR_REPAIR_CALLBACK_KEY=$L9_PR_REPAIR_CALLBACK_KEY "${PR_REPAIR[@]}" propose \
+  --request "$OUT/request.json" --rationale "cites other evidence" \
+  --operations "$WORK/uncited-operations.json" --remediation-class bounded_source \
+  --validation-class original_failure --validation-class targeted_test \
+  --validation-class affected_contract --validation-class graph_delta \
+  --output "$WORK/uncited.json" >"$WORK/refusal.out" 2>&1; then
+  fail "l9-pr-repair signed an operation citing evidence the request does not state"
+fi
+[ ! -e "$WORK/uncited.json" ] || fail "the refused proposal was written"
+pass "refused by l9-pr-repair: evidence the request does not state ($(tail -n1 "$WORK/refusal.out"))"
 
 # 3. Negatives, before the valid proposal can spend the nonce.
 propose "$WORK/foreign.json" "$FOREIGN_CALLBACK_KEY"
@@ -276,8 +291,9 @@ jq -n --arg resolver "${RESOLVER_REVISION:-unknown}" --arg prrepair "${PR_REPAIR
     delegation_terminal_state: $state,
     p3: "re-entered; validation rejected and rolled back; a plan with expected_contract_ids cannot pass (CONTRACT_DELTA_UNOBSERVED)",
     expected_contract_ids: $contracts,
-    refused: ["foreign_signature", "edited_after_signing", "wrong_scope", "wrong_head",
-              "workspace_moved", "replayed_nonce", "repeated_effective_edit"],
+    evidence_identity: "read from the request (l9.pr-repair-request/v2); nothing supplied on the side",
+    refused: ["unstated_evidence", "foreign_signature", "edited_after_signing", "wrong_scope",
+              "wrong_head", "workspace_moved", "replayed_nonce", "repeated_effective_edit"],
     not_proven: ["validated repair of a contract-linked failure (blocked: SDK-EVAL-API, finding F-2)",
                  "live repair branch, push, CI rerun and terminal clean outcome",
                  "Intelligence durable readback of a repair outcome",

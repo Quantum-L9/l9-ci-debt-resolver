@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "l9://resolver/incident-observation/v1",
   "title": "L9 Resolver Incident Observation",
-  "description": "A pseudonymous, HMAC-authenticated observation of one completed failed job, built only from trusted local acquisition output and its matching live l9.pr-repair-request/v1. Quantum-L9/l9-ci-debt-resolver owns this contract and its identity scheme (ADR-RESOLVER-031). It carries digests and HMAC tags only: no raw log, error text, path, token or command. mac is HMAC-SHA256 under a dedicated observation key over the domain tag 'observation-v1\\0' followed by the canonical JSON (sorted keys, compact separators) of every other field. Consumers: l9-ci-debt-intelligence (consumer view; groups observations into l9.incident-candidate/v1, ADR-INTEL-034); l9-pr-repair (members embedded in l9.incident-review/v1, ADR-003).",
+  "description": "A pseudonymous, HMAC-authenticated observation of one completed failed job, built only from trusted local acquisition output and its matching live l9.pr-repair-request/v2. Quantum-L9/l9-ci-debt-resolver owns this contract and its identity scheme (ADR-RESOLVER-031). It carries digests and HMAC tags only: no raw log, error text, path, token or command. mac is HMAC-SHA256 under a dedicated observation key over the domain tag 'observation-v1\\0' followed by the canonical JSON (sorted keys, compact separators) of every other field. Consumers: l9-ci-debt-intelligence (consumer view; groups observations into l9.incident-candidate/v1, ADR-INTEL-034); l9-pr-repair (members embedded in l9.incident-review/v1, ADR-003).",
   "type": "object",
   "additionalProperties": false,
   "required": [

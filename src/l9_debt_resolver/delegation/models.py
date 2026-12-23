@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+REQUEST_CONTRACT = "l9.pr-repair-request/v2"
+
 
 @dataclass(frozen=True)
 class PRRepairRequest:
@@ -20,7 +22,7 @@ class PRRepairRequest:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": ("l9.pr-repair-request/v1"),
+            "schema_version": REQUEST_CONTRACT,
             "request_id": self.request_id,
             "idempotency_key": self.idempotency_key,
             "repository_pseudonym": (self.repository_pseudonym),

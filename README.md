@@ -7,12 +7,12 @@ bounded and validated local remediation, drives an authorized remote repair
 loop, and emits privacy-safe Intelligence feedback. It is the debt pipeline's
 only repair planner and applier.
 
-> **v0.1 status:** PR_Repair delegation (RESOLVER-P6) is **built here and
-> unsupported in practice**: no delegate implements
-> `l9.pr-repair-request/v1` or `l9.pr-repair-proposal/v1`, and PR_Repair is a
-> standalone pull-request assistant outside the debt pipeline. The delegation
-> sections below describe a protocol with no counterparty. See
-> [`docs/repair-authority-v0.1.md`](docs/repair-authority-v0.1.md).
+> **v0.1 status:** PR_Repair delegation (RESOLVER-P6) is **built on both sides
+> and still unsupported**. `l9-pr-repair` answers `l9.pr-repair-request/v2` with
+> a signed `l9.pr-repair-proposal/v1`, and an isolated round trip is witnessed.
+> No round trip on the deployed path is, and no deployed caller connects the
+> two, so the delegation sections below describe a protocol that is not live.
+> See [`docs/repair-authority-v0.1.md`](docs/repair-authority-v0.1.md).
 
 ## Authority model
 
@@ -348,12 +348,12 @@ l9-debt-resolver drain-feedback \
 
 ## RESOLVER-P6: constrained PR_Repair delegation
 
-> **Unsupported in v0.1.** The protocol below is implemented and tested on this
-> side. No delegate implements it: neither `l9.pr-repair-request/v1` nor
-> `l9.pr-repair-proposal/v1` appears in PR_Repair or any other repository in the
-> constellation. `resolver_capabilities()` reports
-> `PR_Repair_delegation: false`. Read this section as the shape delegation would
-> take, not as a live integration.
+> **Unsupported in v0.1.** The protocol below is implemented and tested on both
+> sides (`l9-pr-repair propose`), and `scripts/witness/delegation_round_trip.sh`
+> runs one isolated round trip. Nothing deployed calls it.
+> `resolver_capabilities()` reports `PR_Repair_delegation: false` until the
+> conditions of ADR-RESOLVER-030 Amendment 1 are witnessed. Read this section as
+> the shape delegation takes, not as a live integration.
 
 P6 delegates proposal generation only.
 

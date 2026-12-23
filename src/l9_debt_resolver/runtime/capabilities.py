@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from l9_debt_resolver.delegation.models import REQUEST_CONTRACT
+
 
 def resolver_capabilities() -> dict[str, Any]:
     return {
@@ -52,18 +54,17 @@ def resolver_capabilities() -> dict[str, Any]:
             "status": "unsupported",
             "reason": (
                 "Staged activation under ADR-RESOLVER-030 is incomplete. "
-                "l9-pr-repair answers l9.pr-repair-request/v1 with a signed "
+                "l9-pr-repair answers l9.pr-repair-request/v2 with a signed "
                 "l9.pr-repair-proposal/v1 (stage 1), and an isolated round "
                 "trip is witnessed by scripts/witness/delegation_round_trip.sh "
                 "(stage 2). The amended stage 3 (2026-12-22) is not met: no "
-                "signed round trip on the deployed path is witnessed, the "
-                "request contract does not carry the evidence identity the "
-                "converter requires, and no deployed caller connects the two, "
-                "so delegation is not available. PR_Repair keeps its own "
+                "signed round trip on the deployed path is witnessed and no "
+                "deployed caller connects the two, so delegation is not "
+                "available. PR_Repair keeps its own "
                 "executor, verification and push path by owner decision; they "
                 "must be shown inert on the delegated path."
             ),
-            "request_contract": "l9.pr-repair-request/v1",
+            "request_contract": REQUEST_CONTRACT,
             "proposal_contract": "l9.pr-repair-proposal/v1",
             "repair_authority": "l9-ci-debt-resolver",
             # The transports below are implemented and tested. They are inert:

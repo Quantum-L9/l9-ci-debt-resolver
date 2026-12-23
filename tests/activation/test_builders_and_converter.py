@@ -3,11 +3,14 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from l9_debt_resolver.classification.engine import RootCauseClassifier
 from l9_debt_resolver.classification.models import ClassificationTrace
+from l9_debt_resolver.contracts.errors import SchemaValidationError
+from l9_debt_resolver.contracts.schema import SchemaValidator, schema_root
 from l9_debt_resolver.correlation.models import RepositoryCorrelation
 from l9_debt_resolver.correlation.service import (
     RepositoryCorrelationService,
@@ -203,6 +206,83 @@ async def test_build_pr_repair_request_is_schema_valid() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_request_states_the_evidence_a_proposal_must_cite() -> None:
+    _, classification, request, _ = await _delegation_setup()
+    assert request.as_dict()["schema_version"] == "l9.pr-repair-request/v2"
+    assert request.classification["evidence_id_hashes"] == [
+        stable_hash(evidence_id) for evidence_id in sorted(classification.evidence_ids)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_same_failure_with_other_evidence_is_another_request() -> None:
+    correlation, classification, first, _ = await _delegation_setup()
+    # A second run of one failure: same fingerprint, its own evidence.
+    second_run = replace(classification, evidence_ids=("evidence_" + "f" * 64,))
+    arguments: dict[str, Any] = {
+        "repository": "Quantum-L9/example",
+        "repository_pseudonym_key": PSEUDONYM_KEY,
+        "path_token_key": PATH_TOKEN_KEY,
+        "allowed_paths": ("src/app.py",),
+        "correlation": correlation,
+        "normalized_error_signatures": ("assertion failed",),
+    }
+    second, _ = build_pr_repair_request(classification_trace=second_run, **arguments)
+    repeated, _ = build_pr_repair_request(
+        classification_trace=classification, **arguments
+    )
+    assert second.failure_fingerprint == first.failure_fingerprint
+    assert second.request_id != first.request_id
+    assert second.idempotency_key != first.idempotency_key
+    assert repeated.request_id == first.request_id
+
+
+@pytest.mark.asyncio
+async def test_a_request_without_evidence_hashes_is_not_a_valid_contract() -> None:
+    _, _, request, _ = await _delegation_setup()
+    validator = SchemaValidator(schema_root() / "pr-repair-request.schema.json")
+    document = request.as_dict()
+    validator.validate(document)
+    for broken in ([], None, ["not-a-digest"]):
+        classification = dict(document["classification"])
+        if broken is None:
+            del classification["evidence_id_hashes"]
+        else:
+            classification["evidence_id_hashes"] = broken
+        with pytest.raises(SchemaValidationError):
+            validator.validate({**document, "classification": classification})
+
+
+@pytest.mark.asyncio
+async def test_convert_refuses_evidence_the_request_does_not_state(
+    tmp_path: Path,
+) -> None:
+    _, classification, request, token_map = await _delegation_setup()
+    token = next(iter(token_map))
+    target = tmp_path / "src" / "app.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(FILE_TEXT, encoding="utf-8")
+    operation = replace(
+        _proposal_operation(token=token, request=request),
+        evidence_id_hashes=(hashlib.sha256(b"another evidence identity").hexdigest(),),
+    )
+    proposal = _signed_proposal(
+        request=request, classification=classification, token=token, status="proposed"
+    )
+    with pytest.raises(DelegationProposalError, match="known evidence identity"):
+        convert_proposal_to_remediation_plan(
+            workspace_root=tmp_path,
+            request=request,
+            proposal=replace(proposal, operations=(operation,)),
+            path_token_map=token_map,
+            classification_trace=classification,
+            repository_snapshot_id="snapshot-1",
+            repository_revision="abcdef1234567",
+            validation_plan_id="validation-plan-1",
+        )
+
+
+@pytest.mark.asyncio
 async def test_build_pr_repair_request_rejects_automatic() -> None:
     correlation, classification = await _pipeline()
     automatic = replace(classification, remediation_eligibility="automatic")
@@ -306,14 +386,12 @@ async def test_convert_rejects_missing_target(tmp_path: Path) -> None:
 def _proposal_operation(
     *,
     token: str,
-    classification: ClassificationTrace,
+    request: PRRepairRequest,
 ) -> PRRepairOperation:
+    """An operation built from the request alone, as the delegate builds it."""
     file_hash = hashlib.sha256(FILE_TEXT.encode("utf-8")).hexdigest()
     text_hash = hashlib.sha256(UNIQUE_FRAGMENT.encode("utf-8")).hexdigest()
     replacement_hash = hashlib.sha256(REPLACEMENT.encode("utf-8")).hexdigest()
-    evidence_hashes = tuple(
-        sorted(stable_hash(evidence_id) for evidence_id in classification.evidence_ids)
-    )
     return PRRepairOperation(
         operation_id="pr_repair_operation_" + "9" * 44,
         path_token=token,
@@ -321,7 +399,7 @@ def _proposal_operation(
         expected_text_sha256=text_hash,
         replacement_text=REPLACEMENT,
         replacement_sha256=replacement_hash,
-        evidence_id_hashes=evidence_hashes,
+        evidence_id_hashes=tuple(request.classification["evidence_id_hashes"]),
         justification="tighten bounded fragment",
     )
 
@@ -334,7 +412,7 @@ def _signed_proposal(
     status: str,
 ) -> PRRepairProposal:
     operations = (
-        (_proposal_operation(token=token, classification=classification),)
+        (_proposal_operation(token=token, request=request),)
         if status == "proposed"
         else ()
     )

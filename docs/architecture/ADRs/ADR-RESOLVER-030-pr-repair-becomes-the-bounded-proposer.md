@@ -70,4 +70,33 @@ Open against that condition on 2026-12-22:
   SDK-EVAL-API, owner l9-ci-sdk).
 - The request contract does not yet carry evidence identity (REPAIR-LOOP
   finding F-1). It needs a versioned request contract in both repositories.
+  Closed by Amendment 2.
 - `maximum_changed_lines` is enforced at acceptance as of this amendment.
+
+## Amendment 2 (2026-12-22): the request states the evidence a proposal must cite
+
+- Decision owner: repository owner (plan W5a and decision D3 of campaign
+  CI-INTELLIGENCE-LOOP-CONVERGENCE-01, approved 2026-12-22).
+- Status of delegation: unchanged, `unsupported`.
+
+`l9.pr-repair-request/v1` never told the delegate which evidence it was about,
+while `convert_proposal_to_remediation_plan` accepts an operation only when it
+cites the SHA-256 of a local evidence identity. A delegate that sees only the
+request could not produce an acceptable proposal; the isolated witness passed
+because the hash was handed to it on the side.
+
+`l9.pr-repair-request/v2` replaces v1:
+
+- `classification.evidence_id_hashes` (required, at least one) carries those
+  digests. They are digests of opaque identities, and the proposal contract
+  already carried them back, so the privacy boundary is unchanged.
+- The evidence is part of the request identity. Since fingerprint version 2 one
+  failure keeps one fingerprint across runs, so without it two runs would share
+  a request id and an idempotency key while asking for different citations.
+- `maximum_changed_lines` stays the resolver's to count. The delegate receives
+  no original text, so it cannot; the schema says so.
+
+v1 is withdrawn, not kept beside v2: nothing deployed builds, stores or answers
+one. `l9.pr-repair-proposal/v1` is unchanged. The witness reads the token and
+the evidence hash from the request, and shows that `l9-pr-repair` refuses to
+sign an operation citing evidence the request does not state.

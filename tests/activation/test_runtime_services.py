@@ -97,7 +97,7 @@ def test_pr_repair_delegation_is_reported_unsupported() -> None:
     """
     status = resolver_capabilities()["delegation_status"]
     assert status["status"] == "unsupported"
-    assert status["request_contract"] == "l9.pr-repair-request/v1"
+    assert status["request_contract"] == "l9.pr-repair-request/v2"
     assert status["proposal_contract"] == "l9.pr-repair-proposal/v1"
     assert status["repair_authority"] == "l9-ci-debt-resolver"
     assert "stage 3" in status["reason"]

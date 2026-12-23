@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from l9_debt_resolver.contracts.canonical import (
@@ -17,6 +18,42 @@ def stable_hash(
     if value is None:
         return None
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def evidence_id_hashes(evidence_ids: Iterable[str]) -> list[str]:
+    """What a request states and an accepted operation must cite.
+
+    One definition: the converter resolves the same hashes back to local
+    evidence identities when it accepts a proposal.
+    """
+    return sorted(
+        {hashlib.sha256(item.encode("utf-8")).hexdigest() for item in evidence_ids}
+    )[:100]
+
+
+def request_identity_material(
+    *,
+    repository_pseudonym: str,
+    failure_fingerprint: str,
+    snapshot_id_hash: str | None,
+    classification_id: str,
+    evidence_hashes: Sequence[str],
+    allowed_path_tokens: Iterable[str],
+) -> dict[str, Any]:
+    """The material behind a request id, for the builder and for its verifier.
+
+    The evidence is part of it. One failure keeps one fingerprint across runs,
+    so without it two runs would share an id while asking for different
+    citations.
+    """
+    return {
+        "repository_pseudonym": repository_pseudonym,
+        "failure_fingerprint": failure_fingerprint,
+        "snapshot_id_hash": snapshot_id_hash,
+        "classification_id_hash": stable_hash(classification_id),
+        "evidence_id_hashes": list(evidence_hashes),
+        "allowed_path_tokens": sorted(allowed_path_tokens),
+    }
 
 
 def request_id(
