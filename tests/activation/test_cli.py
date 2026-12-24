@@ -428,6 +428,62 @@ def test_drain_feedback(
     assert isinstance(_stdout_json(capsys), list)
 
 
+def test_drain_feedback_absorbs_and_retries_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    from l9_debt_resolver.feedback.outbox import FeedbackOutbox
+    from tests.feedback.test_file_transport import event
+
+    # An exhausted dead letter, as a run leaves it when the endpoint is down.
+    earlier = tmp_path / "earlier"
+    record = FeedbackOutbox(directory=earlier).enqueue(
+        event(), now="2026-12-24T00:00:00Z"
+    )
+    document = record.as_dict()
+    document.update(
+        state="dead_letter",
+        attempt_count=5,
+        next_attempt_at=None,
+        receipt={
+            "receipt_id": "feedback_receipt_" + "e" * 64,
+            "event_id": record.event.event_id,
+            "idempotency_key": record.event.idempotency_key,
+            "transport": "https",
+            "status": "dead_letter",
+            "attempt_count": 5,
+            "provider_status": None,
+            "delivered_at": None,
+            "response_body_sha256": None,
+            "limitations": ["retry_attempts_exhausted"],
+        },
+    )
+    (earlier / f"{record.record_id}.json").write_text(
+        json.dumps(document), encoding="utf-8"
+    )
+    arguments = [
+        "drain-feedback",
+        "--outbox",
+        str(tmp_path / "outbox"),
+        "--absorb",
+        str(earlier),
+        "--retry-exhausted",
+        "--stop-when-unavailable",
+        "--transport",
+        "json-file",
+        "--destination",
+        str(tmp_path / "delivered"),
+    ]
+    assert _run(monkeypatch, arguments) == 0
+    (receipt,) = _stdout_json(capsys)
+    assert receipt["status"] == "delivered"
+    assert receipt["event_id"] == record.event.event_id
+    # A second drain of the same inputs sends nothing.
+    assert _run(monkeypatch, arguments) == 0
+    assert _stdout_json(capsys) == []
+
+
 def test_feedback_transport_https_requires_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

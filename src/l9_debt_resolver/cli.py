@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -701,6 +702,31 @@ def build_parser() -> argparse.ArgumentParser:
             required=True,
             type=Path,
         )
+        if feedback_command == "drain-feedback":
+            feedback.add_argument(
+                "--absorb",
+                action="append",
+                default=[],
+                type=Path,
+                metavar="DIRECTORY",
+                help=(
+                    "Another outbox directory whose undelivered records join "
+                    "this outbox before the drain. Repeatable."
+                ),
+            )
+            feedback.add_argument(
+                "--retry-exhausted",
+                action="store_true",
+                help="Send records again that ran out of retry attempts.",
+            )
+            feedback.add_argument(
+                "--stop-when-unavailable",
+                action="store_true",
+                help=(
+                    "Stop at the first record that runs out of attempts; the "
+                    "rest stay pending."
+                ),
+            )
         feedback.add_argument(
             "--transport",
             choices=["json-file", "https"],
@@ -868,10 +894,16 @@ async def drain_feedback(
     transport_name: str,
     destination: str,
     token_environment: str,
+    absorb: Sequence[Path] = (),
+    retry_exhausted: bool = False,
+    stop_when_unavailable: bool = False,
 ) -> list[dict[str, Any]]:
+    outbox = FeedbackOutbox(directory=outbox_path)
+    for source in absorb:
+        outbox.absorb(source)
     service = ResolverFeedbackService(
         FeedbackDeliveryService(
-            outbox=FeedbackOutbox(directory=outbox_path),
+            outbox=outbox,
             transport=_feedback_transport(
                 transport_name=transport_name,
                 destination=destination,
@@ -879,7 +911,10 @@ async def drain_feedback(
             ),
         )
     )
-    receipts = await service.drain_outbox()
+    receipts = await service.drain_outbox(
+        retry_exhausted=retry_exhausted,
+        stop_when_unavailable=stop_when_unavailable,
+    )
     return [receipt.as_dict() for receipt in receipts]
 
 
@@ -1307,6 +1342,9 @@ def main() -> int:
                 transport_name=arguments.transport,
                 destination=arguments.destination,
                 token_environment=(arguments.token_environment),
+                absorb=arguments.absorb,
+                retry_exhausted=arguments.retry_exhausted,
+                stop_when_unavailable=arguments.stop_when_unavailable,
             )
         )
         emit(receipts)

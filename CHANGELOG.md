@@ -12,6 +12,18 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
   `subject_pseudonym` (ADR-RESOLVER-024, amendment of 2026-12-23).
   `repository_pseudonym` stays the repository whose run failed (FW-D7). Off by
   default until the deployed consumer reads it.
+- `resolver-feedback.yml` sends earlier undelivered events again before this
+  run's own. It reads the `resolver-feedback-outbox` artifacts of earlier runs
+  in the calling repository and drains them with `drain-feedback`, which gains
+  `--absorb`, `--retry-exhausted` and `--stop-when-unavailable`. The job summary
+  states how many were sent again, delivered and still undelivered. What is
+  still owed is uploaded again, and the job fails while any remains.
+
+### Fixed
+
+- The feedback outbox reaches its artifact. It was kept in a hidden directory,
+  which upload-artifact leaves out, so the artifact of a failed run held
+  `acquisition.json` only and no undelivered event could be recovered from it.
 
 ## 0.9.0 - 2026-12-23
 

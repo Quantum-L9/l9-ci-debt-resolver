@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,32 @@ from .emission import (
     FeedbackEmissionPolicy,
     enforce_emission_policy,
 )
+from .errors import FeedbackError
 from .models import (
     DeliveryReceipt,
     FeedbackEvent,
     OutboxRecord,
 )
+from .privacy import validate_feedback_event
+
+#: The receipt limitation of a record that ran out of attempts against an
+#: endpoint that kept answering "try again" (or did not answer). The event was
+#: never refused, so a later run may send it again.
+RETRY_ATTEMPTS_EXHAUSTED = "retry_attempts_exhausted"
+
+
+def is_retry_exhausted(record: OutboxRecord) -> bool:
+    """A dead letter the endpoint never refused: only its attempts ran out."""
+    return (
+        record.state == "dead_letter"
+        and record.receipt is not None
+        and RETRY_ATTEMPTS_EXHAUSTED in record.receipt.limitations
+    )
+
+
+def is_undelivered(record: OutboxRecord) -> bool:
+    """Still owed to the endpoint: waiting, interrupted, or out of attempts."""
+    return record.state in {"pending", "delivering"} or is_retry_exhausted(record)
 
 
 class FeedbackOutbox:
@@ -94,6 +116,95 @@ class FeedbackOutbox:
             }:
                 records.append(record)
         return tuple(records)
+
+    def records(
+        self,
+    ) -> tuple[OutboxRecord, ...]:
+        if not self._directory.exists():
+            return ()
+        return tuple(
+            _parse_record(json.loads(path.read_text(encoding="utf-8")))
+            for path in sorted(self._directory.glob("feedback_outbox_*.json"))
+        )
+
+    def requeue_exhausted(
+        self,
+        *,
+        now: str,
+    ) -> int:
+        """Make every retry-exhausted dead letter pending again.
+
+        A record dead-lettered by a permanent refusal is left alone: the
+        endpoint answered, and sending the same event again changes nothing.
+        The event and its idempotency key are untouched, so an endpoint that
+        did receive an earlier attempt answers the resend as a duplicate.
+        """
+        requeued = 0
+        for record in self.records():
+            if not is_retry_exhausted(record):
+                continue
+            self._write(
+                replace(
+                    record,
+                    state="pending",
+                    attempt_count=0,
+                    next_attempt_at=now,
+                    receipt=None,
+                    updated_at=now,
+                )
+            )
+            requeued += 1
+        return requeued
+
+    def absorb(
+        self,
+        source: Path,
+    ) -> tuple[int, int]:
+        """Take another outbox directory's records into this one.
+
+        Returns ``(absorbed, refused)``. A delivered record always wins over an
+        undelivered copy of the same record, in either directory, so an event a
+        later run delivered is not sent again from an older copy. A permanent
+        dead letter is not carried. A file that is not a record this outbox
+        would have written itself (unreadable, wrong identity, or an event the
+        emission policy or the privacy validator refuses) is refused and left
+        where it is: nothing absorbed can fail a later drain.
+        """
+        absorbed = 0
+        refused = 0
+        for path in sorted(source.glob("feedback_outbox_*.json")):
+            try:
+                record = _parse_record(json.loads(path.read_text(encoding="utf-8")))
+                expected = namespaced_identity(
+                    "feedback_outbox_",
+                    {
+                        "event_id": record.event.event_id,
+                        "idempotency_key": record.event.idempotency_key,
+                    },
+                )
+                if record.record_id != expected or path.stem != expected:
+                    raise ValueError("outbox record identity mismatch")
+                enforce_emission_policy(record.event.as_dict(), self._emission_policy)
+                validate_feedback_event(record.event.as_dict())
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                FeedbackError,
+            ):
+                refused += 1
+                continue
+            if record.state != "delivered" and not is_undelivered(record):
+                continue
+            existing = self.get(record.record_id)
+            if existing is None or (
+                existing.state != "delivered" and record.state == "delivered"
+            ):
+                self._write(record)
+                absorbed += 1
+        return absorbed, refused
 
     def _path(
         self,
