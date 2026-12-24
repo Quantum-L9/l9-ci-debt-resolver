@@ -54,8 +54,15 @@ with open(os.environ["SHIM_CALLS"], "a", encoding="utf-8") as fh:
 if args[:2] == ["drain-feedback", "--help"] and os.environ.get("SHIM_OLD_RESOLVER"):
     print("usage: l9-debt-resolver drain-feedback --outbox OUTBOX")
     sys.exit(0)
+if args[:2] != ["drain-feedback", "--help"] and os.environ.get("SHIM_DRAIN_BROKEN"):
+    # Exit 2 with no receipts, as argparse does for arguments it refuses.
+    print("usage: l9-debt-resolver drain-feedback", file=sys.stderr)
+    sys.exit(2)
 from l9_debt_resolver import cli
-from l9_debt_resolver.feedback.errors import RetryableDeliveryError
+from l9_debt_resolver.feedback.errors import (
+    PermanentDeliveryError,
+    RetryableDeliveryError,
+)
 from l9_debt_resolver.feedback.models import DeliveryResponse
 
 
@@ -65,6 +72,10 @@ class Ingress:
     async def deliver(self, feedback_event):
         with open(os.environ["SHIM_DELIVERIES"], "a", encoding="utf-8") as fh:
             fh.write(feedback_event.event_id + "\\n")
+        if os.environ["SHIM_INGRESS"] == "refuse":
+            raise PermanentDeliveryError(
+                "non-retryable feedback HTTP response 422", status_code=422
+            )
         if os.environ["SHIM_INGRESS"] != "up":
             raise RetryableDeliveryError("feedback endpoint is unavailable")
         return DeliveryResponse(
@@ -270,6 +281,45 @@ def test_ingress_still_down_keeps_every_event_and_fails_the_job(
             env=job.env,
             check=True,
         )
+
+
+def test_event_refused_for_good_is_reported_and_not_owed(tmp_path: Path) -> None:
+    job = _DrainJob(tmp_path)
+    job.env["SHIM_INGRESS"] = "refuse"
+    night = tmp_path / "night"
+    _failed_outbox(night, "12")
+    job.add_artifact(101, night)
+
+    # drain-feedback exits 2 here; its receipts are still what the step reads.
+    outputs = job.drain()
+
+    assert outputs["attempted"] == "2"
+    assert outputs["drained"] == "0"
+    # Refused for good is never sent again, so it is not owed.
+    assert outputs["remaining"] == "0"
+    assert "| 2 | 0 | 0 | 0 |" in job.summary.read_text(encoding="utf-8")
+    records = job.outbox().records()
+    assert {record.state for record in records} == {"dead_letter"}
+    for record in records:
+        assert record.receipt is not None
+        assert record.receipt.provider_status == 422
+
+
+def test_exit_2_without_receipts_is_a_failed_drain(tmp_path: Path) -> None:
+    job = _DrainJob(tmp_path)
+    job.env["SHIM_DRAIN_BROKEN"] = "1"
+    night = tmp_path / "night"
+    _failed_outbox(night, "12")
+    job.add_artifact(101, night)
+
+    # Exit 2 with nothing printed is not a partial drain: the step still
+    # succeeds, as for any other failure of the command, and counts nothing.
+    outputs = job.drain()
+
+    assert outputs["attempted"] == "0"
+    assert outputs["drained"] == "0"
+    assert job.delivered() == []
+    assert json.loads((job.root / "drain-receipts.json").read_text()) == []
 
 
 def test_event_a_later_run_delivered_is_not_sent_again(tmp_path: Path) -> None:

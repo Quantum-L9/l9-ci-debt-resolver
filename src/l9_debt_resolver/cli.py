@@ -1348,7 +1348,17 @@ def main() -> int:
             )
         )
         emit(receipts)
-        return 0
+        # As publish-feedback: 2 when a record this drain tried was not
+        # delivered. The receipts are printed either way, and a drain that
+        # stops early always ends on such a record.
+        return (
+            0
+            if all(
+                receipt.get("status") in {"delivered", "duplicate"}
+                for receipt in receipts
+            )
+            else 2
+        )
     schema_path = schema_root() / f"{arguments.schema}.schema.json"
     document = json.loads(arguments.document.read_text(encoding="utf-8"))
     SchemaValidator(schema_path).validate(document)

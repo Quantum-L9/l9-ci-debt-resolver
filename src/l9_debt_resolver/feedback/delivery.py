@@ -150,7 +150,9 @@ class FeedbackDeliveryService:
                     transport=(self._transport.name),
                     attempt_count=attempt_number,
                     status="dead_letter",
-                    provider_status=None,
+                    # The status tells a refused credential (401) from a
+                    # refused event (422). The response body is never kept.
+                    provider_status=(error.status_code),
                     response_body_sha256=None,
                     limitations=(type(error).__name__,),
                 )

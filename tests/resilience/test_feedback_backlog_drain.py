@@ -159,6 +159,48 @@ async def test_permanent_refusal_is_not_sent_again(tmp_path: Path) -> None:
     assert not is_undelivered(record)
 
 
+class _Refusing:
+    """Refuses every event for good, with the HTTP status the provider gave."""
+
+    name = "https"
+
+    def __init__(self, status_code: int | None) -> None:
+        self.status_code = status_code
+
+    async def deliver(self, feedback_event: FeedbackEvent) -> DeliveryResponse:
+        del feedback_event
+        raise PermanentDeliveryError(
+            "non-retryable feedback HTTP response", status_code=self.status_code
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [401, 422, None])
+async def test_permanent_refusal_receipt_records_the_provider_status(
+    tmp_path: Path, status_code: int | None
+) -> None:
+    # A 401 (the token) and a 422 (the event) need different repairs; the
+    # receipt of a permanent refusal used to record neither.
+    service = FeedbackDeliveryService(
+        outbox=FeedbackOutbox(directory=tmp_path),
+        transport=_Refusing(status_code),
+        maximum_attempts=2,
+        initial_delay_seconds=0,
+        maximum_delay_seconds=0,
+    )
+    receipt = await service.submit(_event("1"))
+
+    assert receipt.status == "dead_letter"
+    assert receipt.provider_status == status_code
+    assert receipt.limitations == ("PermanentDeliveryError",)
+    # The status is all that is kept of the response: no body, no digest.
+    assert receipt.response_body_sha256 is None
+    (record,) = FeedbackOutbox(directory=tmp_path).records()
+    assert record.receipt is not None
+    assert record.receipt.provider_status == status_code
+    assert not is_undelivered(record)
+
+
 @pytest.mark.asyncio
 async def test_absorb_carries_undelivered_records_and_delivered_wins(
     tmp_path: Path,

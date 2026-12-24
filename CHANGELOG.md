@@ -24,6 +24,12 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 - The feedback outbox reaches its artifact. It was kept in a hidden directory,
   which upload-artifact leaves out, so the artifact of a failed run held
   `acquisition.json` only and no undelivered event could be recovered from it.
+- The receipt of a feedback event the endpoint refused for good records the
+  endpoint's HTTP status in `provider_status`. It was null, so a refused token
+  (401) and a refused event (422) read the same.
+- `drain-feedback` exits 2 when a record it tried was not delivered, as
+  `publish-feedback` does; it exited 0 whatever the receipts said. The receipts
+  are still printed, and `resolver-feedback.yml` reads them on exit 2.
 
 ## 0.9.0 - 2026-12-23
 

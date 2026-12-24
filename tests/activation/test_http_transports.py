@@ -297,8 +297,9 @@ async def test_feedback_unexpected_status(
         "l9_debt_resolver.feedback.http_transport.urlopen",
         _urlopen_returning(_FakeResponse(status=418, body=b"{}")),
     )
-    with pytest.raises(PermanentDeliveryError):
+    with pytest.raises(PermanentDeliveryError) as info:
         await _feedback_transport().deliver(_event())
+    assert info.value.status_code == 418
 
 
 @pytest.mark.asyncio
@@ -336,8 +337,9 @@ async def test_feedback_http_error_permanent(
         "l9_debt_resolver.feedback.http_transport.urlopen",
         _urlopen_raising(_http_error(400)),
     )
-    with pytest.raises(PermanentDeliveryError):
+    with pytest.raises(PermanentDeliveryError) as info:
         await _feedback_transport().deliver(_event())
+    assert info.value.status_code == 400
 
 
 @pytest.mark.asyncio

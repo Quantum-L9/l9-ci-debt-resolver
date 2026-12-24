@@ -353,6 +353,11 @@ records of another outbox directory, and `--stop-when-unavailable` ends the
 drain at the first record that runs out of attempts. `resolver-feedback.yml`
 uses all three to send again what earlier runs could not deliver.
 
+The receipts are printed as a JSON list. The exit code is 0 when every record
+the drain tried was delivered (or nothing was owed) and 2 when any was not, as
+for `publish-feedback`. The receipt of a record the endpoint refused for good
+carries the endpoint's HTTP status in `provider_status`.
+
 ## RESOLVER-P6: constrained PR_Repair delegation
 
 > **Unsupported in v0.1.** The protocol below is implemented and tested on both
