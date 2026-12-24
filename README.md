@@ -346,6 +346,13 @@ l9-debt-resolver drain-feedback \
   --destination feedback-export
 ```
 
+A record that ran out of attempts is a dead letter and a plain drain leaves it.
+`--retry-exhausted` sends such records again (a record the endpoint refused for
+good is never sent again), `--absorb DIRECTORY` first takes the undelivered
+records of another outbox directory, and `--stop-when-unavailable` ends the
+drain at the first record that runs out of attempts. `resolver-feedback.yml`
+uses all three to send again what earlier runs could not deliver.
+
 ## RESOLVER-P6: constrained PR_Repair delegation
 
 > **Unsupported in v0.1.** The protocol below is implemented and tested on both

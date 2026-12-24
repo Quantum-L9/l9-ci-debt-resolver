@@ -22,7 +22,7 @@ from .models import (
     FeedbackEvent,
     OutboxRecord,
 )
-from .outbox import FeedbackOutbox
+from .outbox import RETRY_ATTEMPTS_EXHAUSTED, FeedbackOutbox
 from .privacy import validate_feedback_event
 from .protocol import FeedbackTransport
 
@@ -75,10 +75,30 @@ class FeedbackDeliveryService:
 
     async def drain(
         self,
+        *,
+        retry_exhausted: bool = False,
+        stop_when_unavailable: bool = False,
     ) -> tuple[DeliveryReceipt, ...]:
+        """Deliver what the outbox still owes.
+
+        ``retry_exhausted`` first makes retry-exhausted dead letters pending
+        again, so an endpoint outage in an earlier process is not the end of
+        its events. ``stop_when_unavailable`` ends the drain at the first
+        record that runs out of attempts: the endpoint is not answering, and
+        the records not yet tried stay pending for a later drain instead of
+        each spending a full retry budget.
+        """
+        if retry_exhausted:
+            self._outbox.requeue_exhausted(now=utc_now())
         receipts = []
         for record in self._outbox.pending():
-            receipts.append(await self._deliver_record(record))
+            receipt = await self._deliver_record(record)
+            receipts.append(receipt)
+            if stop_when_unavailable and (
+                receipt.status == "dead_letter"
+                and RETRY_ATTEMPTS_EXHAUSTED in receipt.limitations
+            ):
+                break
         return tuple(receipts)
 
     async def _deliver_record(
@@ -153,7 +173,7 @@ class FeedbackDeliveryService:
                         status="dead_letter",
                         provider_status=(error.status_code),
                         response_body_sha256=None,
-                        limitations=("retry_attempts_exhausted",),
+                        limitations=(RETRY_ATTEMPTS_EXHAUSTED,),
                     )
                     current = replace(
                         current,

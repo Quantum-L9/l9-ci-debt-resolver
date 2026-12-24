@@ -24,5 +24,11 @@ class ResolverFeedbackService:
 
     async def drain_outbox(
         self,
+        *,
+        retry_exhausted: bool = False,
+        stop_when_unavailable: bool = False,
     ) -> tuple[DeliveryReceipt, ...]:
-        return await self._delivery.drain()
+        return await self._delivery.drain(
+            retry_exhausted=retry_exhausted,
+            stop_when_unavailable=stop_when_unavailable,
+        )

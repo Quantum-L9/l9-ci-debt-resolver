@@ -114,6 +114,149 @@ jobs:
           # install puts that path under site-packages, where schemas/ is absent.
           python -m pip install --quiet -e .resolver-src
 
+      - name: Drain earlier undelivered feedback
+        # An event the ingress did not take in an earlier run is sent again
+        # here, before this run's own. Earlier runs of this job in the calling
+        # repository keep what they could not deliver in the artifact
+        # `resolver-feedback-outbox`; every live one is read, its undelivered
+        # records join this run's outbox, and the existing `drain-feedback`
+        # command sends them. The ingress answers an event it already holds
+        # with 409, which the resolver records as delivered, so sending twice
+        # is safe. A record a later run delivered wins over an older
+        # undelivered copy. While the ingress is still down the drain stops at
+        # the first record that runs out of attempts and everything still owed
+        # is uploaded again below with a fresh retention, so nothing expires
+        # as long as this job keeps running. Nothing here fails the step:
+        # this run's own events are still built and published.
+        id: drain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_REPOSITORY: ${{ github.repository }}
+          HOST_RUN_ID: ${{ github.run_id }}
+          L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p resolver-feedback-outbox feedback-backlog
+          drain_help="$(l9-debt-resolver drain-feedback --help)"
+          if [[ "${drain_help}" != *"--absorb"* ]]; then
+            # The caller's resolver_revision predates the backlog drain.
+            echo "::notice::this resolver revision cannot drain earlier feedback"
+            {
+              echo "attempted=0"
+              echo "remaining=0"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          python - <<'PY'
+          import io, json, os, pathlib, re, subprocess, zipfile
+
+          def api(path):
+              done = subprocess.run(
+                  ["curl", "-fsSL",
+                   "-H", f"Authorization: Bearer {os.environ['GH_TOKEN']}",
+                   "-H", "Accept: application/vnd.github+json",
+                   f"https://api.github.com/repos/{os.environ['HOST_REPOSITORY']}/{path}"],
+                  capture_output=True,
+              )
+              return done.stdout if done.returncode == 0 else None
+
+          record_name = re.compile(r"feedback_outbox_[0-9a-f]{64}\.json")
+          artifacts, unread, page = [], 0, 1
+          while page <= 5:
+              raw = api(f"actions/artifacts?name=resolver-feedback-outbox&per_page=100&page={page}")
+              try:
+                  items = json.loads(raw).get("artifacts") if raw is not None else None
+              except (ValueError, AttributeError):
+                  items = None
+              if not isinstance(items, list):
+                  print("::warning::earlier feedback outboxes could not be listed")
+                  unread += 1
+                  break
+              artifacts.extend(item for item in items if isinstance(item, dict))
+              if len(items) < 100:
+                  break
+              page += 1
+          files = 0
+          for item in artifacts:
+              run_id = str((item.get("workflow_run") or {}).get("id", ""))
+              if item.get("expired") or run_id == os.environ["HOST_RUN_ID"]:
+                  continue
+              if not re.fullmatch(r"[1-9][0-9]*", str(item.get("id", ""))):
+                  continue
+              data = api(f"actions/artifacts/{item['id']}/zip")
+              if data is None or not zipfile.is_zipfile(io.BytesIO(data)):
+                  print(f"::warning::earlier feedback outbox {item['id']} could not be read")
+                  unread += 1
+                  continue
+              target = pathlib.Path("feedback-backlog") / str(item["id"])
+              try:
+                  with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                      for member in archive.namelist():
+                          # Only the name of a record the outbox writes; the
+                          # member path is never used as a destination.
+                          name = member.rsplit("/", 1)[-1]
+                          if not record_name.fullmatch(name):
+                              continue
+                          if archive.getinfo(member).file_size > 1024 * 1024:
+                              continue
+                          target.mkdir(parents=True, exist_ok=True)
+                          (target / name).write_bytes(archive.read(member))
+                          files += 1
+              except (zipfile.BadZipFile, OSError, KeyError, RuntimeError):
+                  print(f"::warning::earlier feedback outbox {item['id']} could not be read")
+                  unread += 1
+          print(f"earlier outboxes={len(artifacts)} unread={unread} record files={files}")
+          pathlib.Path("feedback-backlog/unread").write_text(str(unread), encoding="utf-8")
+          PY
+          export LC_ALL=C
+          shopt -s nullglob
+          ABSORB=()
+          for directory in feedback-backlog/*/; do
+            ABSORB+=(--absorb "${directory%/}")
+          done
+          echo '[]' > drain-receipts.json
+          if [ "${#ABSORB[@]}" -gt 0 ]; then
+            # The destination matches the publish step below.
+            if ! l9-debt-resolver drain-feedback \
+              --outbox resolver-feedback-outbox \
+              "${ABSORB[@]}" \
+              --retry-exhausted \
+              --stop-when-unavailable \
+              --transport https \
+              --destination https://feedback.quantumaipartners.com/api/v1/events \
+              > drain-receipts.json; then
+              echo "::warning::draining earlier feedback failed; it stays in the outbox"
+              echo '[]' > drain-receipts.json
+            fi
+          fi
+          python - <<'PY'
+          import json, os, pathlib
+
+          receipts = json.load(open("drain-receipts.json"))
+          drained = sum(1 for r in receipts if r.get("status") in {"delivered", "duplicate"})
+          remaining = 0
+          for path in sorted(pathlib.Path("resolver-feedback-outbox").glob("feedback_outbox_*.json")):
+              record = json.loads(path.read_text(encoding="utf-8"))
+              exhausted = record.get("state") == "dead_letter" and "retry_attempts_exhausted" in (
+                  (record.get("receipt") or {}).get("limitations") or []
+              )
+              if record.get("state") in {"pending", "delivering"} or exhausted:
+                  remaining += 1
+          unread = int(pathlib.Path("feedback-backlog/unread").read_text(encoding="utf-8"))
+          print(f"attempted={len(receipts)} drained={drained} remaining={remaining} unread={unread}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"attempted={len(receipts)}\n")
+              fh.write(f"drained={drained}\n")
+              fh.write(f"remaining={remaining}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("### Earlier undelivered feedback\n\n")
+              fh.write("| Sent again | Delivered | Still undelivered | Outboxes not read |\n")
+              fh.write("|---|---|---|---|\n")
+              fh.write(f"| {len(receipts)} | {drained} | {remaining} | {unread} |\n")
+          if remaining:
+              print(f"::warning::{remaining} earlier feedback event(s) are still undelivered")
+          PY
+
       - name: Acquire failed run
         id: acquire
         env:
@@ -644,7 +787,7 @@ jobs:
           for event in "${events[@]}"; do
             if ! l9-debt-resolver publish-feedback \
               --event "${event}" \
-              --outbox .resolver-feedback-outbox \
+              --outbox resolver-feedback-outbox \
               --transport https \
               --destination https://feedback.quantumaipartners.com/api/v1/events; then
               echo "::error::publish failed for ${event}"
@@ -654,13 +797,33 @@ jobs:
           echo "published=$(( ${#events[@]} - failed )) failed=${failed}"
           [ "${failed}" -eq 0 ]
 
-      - name: Preserve outbox on failure
-        if: failure()
+      - name: Preserve the outbox
+        # Kept when this run could not deliver something, and also when the
+        # drain sent or still owes earlier events: the newer copy records what
+        # was delivered, so a later run does not send it again from an older
+        # artifact. The directory is not hidden: upload-artifact leaves hidden
+        # files out, which is why `.resolver-feedback-outbox` never reached an
+        # artifact.
+        if: >-
+          always() && (failure() ||
+          (steps.drain.outputs.attempted != '' && steps.drain.outputs.attempted != '0') ||
+          (steps.drain.outputs.remaining != '' && steps.drain.outputs.remaining != '0'))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: resolver-feedback-outbox
           path: |
-            .resolver-feedback-outbox
+            resolver-feedback-outbox
             acquisition.json
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
+
+      - name: Fail while earlier feedback is still undelivered
+        # A run that delivered its own events but still owes earlier ones is
+        # not green: the outbox above carries them to the next run.
+        if: steps.drain.outputs.remaining != '' && steps.drain.outputs.remaining != '0'
+        env:
+          REMAINING: ${{ steps.drain.outputs.remaining }}
+        run: |
+          echo "::error::${REMAINING} earlier feedback event(s) are still undelivered"
+          exit 1
