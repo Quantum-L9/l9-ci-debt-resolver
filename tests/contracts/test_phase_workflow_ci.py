@@ -138,11 +138,15 @@ def test_a_phase_workflow_keeps_only_its_phase_tests(name: str) -> None:
 
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
-# Any command that can bring another revision into the job. No phase workflow
-# needs one, so none is allowed: a run step is not a way around the check below.
+# The commands and addresses a run step would use to bring another revision into
+# the job: `git` for anything but `rev-parse` (so `pip install git+...` too),
+# `gh`, `curl`, `wget`, and any literal URL. No phase workflow needs one, so none
+# is allowed. It reads the text of the step, not what the step runs: a script the
+# step calls, or a program that opens its own connection, is left to review.
 FETCHES_A_REVISION = re.compile(
-    r"\bgit\b[^\n;|&]*\s(clone|fetch|pull|checkout|switch|reset|worktree|submodule)\b"
-    r"|\bgh\s+(pr\s+checkout|repo\s+(clone|sync))\b"
+    r"\bgit\b(?!(\s+-C\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']+))?\s+rev-parse\b)"
+    r"|\b(gh|curl|wget)\b"
+    r"|://"
 )
 
 
@@ -151,11 +155,17 @@ def _unreviewed_checkouts(workflow: dict[Any, Any]) -> list[str]:
 
     Any expression is refused, not only `inputs.*` and `github.event.*`: a value
     passed on through `env`, a step output or a job output is the same choice.
+    A called workflow and a local action are refused outright: their steps are in
+    another file, which this check does not read.
     """
     found: list[str] = []
     for job_name, job in workflow["jobs"].items():
+        if "uses" in job:
+            found.append(f"{job_name}: calls the workflow {job['uses']}")
         for index, step in enumerate(job.get("steps", [])):
             where = f"{job_name}[{index}]"
+            if str(step.get("uses", "")).startswith("./"):
+                found.append(f"{where}: runs the local action {step['uses']}")
             options = step.get("with") or {}
             for key in ("ref", "repository"):
                 if "${{" in str(options.get(key, "")):
@@ -164,7 +174,8 @@ def _unreviewed_checkouts(workflow: dict[Any, Any]) -> list[str]:
                 str(options.get("ref", ""))
             ):
                 found.append(f"{where}: another repository without a full commit")
-            if FETCHES_A_REVISION.search(str(step.get("run", ""))):
+            # The shell removes a backslash-newline before it reads the command.
+            if FETCHES_A_REVISION.search(str(step.get("run", "")).replace("\\\n", "")):
                 found.append(f"{where}: run step fetches a revision")
     return found
 
@@ -203,10 +214,47 @@ def test_no_phase_workflow_checks_out_a_revision_chosen_at_run_time(name: str) -
         {"run": 'git -C .witness/l9-pr-repair checkout "$TARGET"'},
         {"run": 'git clone --branch "$TARGET" https://example.invalid/repo'},
         {"run": 'gh pr checkout "$NUMBER"'},
+        # The forms issue #129 lists: each one passed the check added in #128.
+        {"run": 'git \\\n  clone --branch "$TARGET" https://example.invalid/repo'},
+        {"run": 'gh api "repos/o/r/tarball/$REF" > source.tar.gz'},
+        {"run": 'pip install "git+https://example.invalid/repo@$REF"'},
+        {"run": 'curl -L "https://example.invalid/archive/$REF.tar.gz" | tar xz'},
+        {"uses": "./.github/actions/witness", "with": {"revision": "${{ inputs.r }}"}},
+        # Close relatives of those forms.
+        {"run": 'git remote update && git archive "$REF" | tar x'},
+        {"run": 'pip install "https://example.invalid/archive/$REF.zip"'},
+        {"run": 'wget -q "$ARCHIVE_URL"'},
+        {"uses": "./.github/actions/witness", "env": {"REVISION": "${{ inputs.r }}"}},
     ],
 )
 def test_the_checkout_rule_refuses_known_bad_steps(step: dict[str, Any]) -> None:
     assert _unreviewed_checkouts({"jobs": {"job": {"steps": [step]}}})
+
+
+@pytest.mark.parametrize(
+    "uses",
+    [
+        # Issue #129: a called workflow is a job, not a step.
+        "Quantum-L9/l9-ci-core/.github/workflows/witness.yml@main",
+        "./.github/workflows/witness.yml",
+    ],
+)
+def test_the_checkout_rule_refuses_a_called_workflow(uses: str) -> None:
+    assert _unreviewed_checkouts({"jobs": {"job": {"uses": uses}}})
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "pytest tests/contracts tests/runtime",
+        "python -m pip install -e '.[dev]' -r requirements-ci.txt",
+        'REVISION=$(git -C "$PR_REPAIR" rev-parse HEAD)',
+        "git \\\n  rev-parse HEAD",
+        "uv sync --locked",
+    ],
+)
+def test_the_checkout_rule_accepts_steps_that_fetch_no_revision(run: str) -> None:
+    assert _unreviewed_checkouts({"jobs": {"job": {"steps": [{"run": run}]}}}) == []
 
 
 def _recipe(target: str) -> list[str]:
