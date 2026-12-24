@@ -484,6 +484,80 @@ def test_drain_feedback_absorbs_and_retries_exhausted(
     assert _stdout_json(capsys) == []
 
 
+class _DrainIngress:
+    """Stands in for the ingress; nothing here opens a connection."""
+
+    name = "https"
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def deliver(self, feedback_event: object) -> object:
+        del feedback_event
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    ("error_kind", "limitation"),
+    [
+        ("permanent", "PermanentDeliveryError"),
+        ("retryable", "retry_attempts_exhausted"),
+    ],
+)
+def test_drain_feedback_exits_2_when_a_record_is_not_delivered(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    error_kind: str,
+    limitation: str,
+) -> None:
+    import functools
+
+    from l9_debt_resolver.feedback.errors import (
+        PermanentDeliveryError,
+        RetryableDeliveryError,
+    )
+    from l9_debt_resolver.feedback.outbox import FeedbackOutbox
+    from tests.feedback.test_file_transport import event
+
+    outbox = tmp_path / "outbox"
+    FeedbackOutbox(directory=outbox).enqueue(event(), now="2026-12-24T00:00:00Z")
+    error: Exception = (
+        PermanentDeliveryError("non-retryable feedback HTTP response 422")
+        if error_kind == "permanent"
+        else RetryableDeliveryError("feedback endpoint is unavailable")
+    )
+    monkeypatch.setattr(cli, "_feedback_transport", lambda **_: _DrainIngress(error))
+    monkeypatch.setattr(
+        cli,
+        "FeedbackDeliveryService",
+        functools.partial(
+            cli.FeedbackDeliveryService,
+            maximum_attempts=2,
+            initial_delay_seconds=0,
+            maximum_delay_seconds=0,
+        ),
+    )
+    code = _run(
+        monkeypatch,
+        [
+            "drain-feedback",
+            "--outbox",
+            str(outbox),
+            "--transport",
+            "https",
+            "--destination",
+            "https://feedback.example/ingest",
+        ],
+    )
+    # The receipts are still printed: the exit code adds to them, as it does
+    # for publish-feedback.
+    (receipt,) = _stdout_json(capsys)
+    assert receipt["status"] == "dead_letter"
+    assert receipt["limitations"] == [limitation]
+    assert code == 2
+
+
 def test_feedback_transport_https_requires_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

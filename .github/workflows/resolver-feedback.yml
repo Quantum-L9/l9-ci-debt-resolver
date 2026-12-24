@@ -217,14 +217,24 @@ jobs:
           echo '[]' > drain-receipts.json
           if [ "${#ABSORB[@]}" -gt 0 ]; then
             # The destination matches the publish step below.
-            if ! l9-debt-resolver drain-feedback \
+            # Exit 2 with a list of receipts means some record was not
+            # delivered: the receipts are kept and counted below. Any other
+            # failure, or exit 2 without receipts, is a drain that did not run.
+            drain_status=0
+            l9-debt-resolver drain-feedback \
               --outbox resolver-feedback-outbox \
               "${ABSORB[@]}" \
               --retry-exhausted \
               --stop-when-unavailable \
               --transport https \
               --destination https://feedback.quantumaipartners.com/api/v1/events \
-              > drain-receipts.json; then
+              > drain-receipts.json || drain_status=$?
+            if [ "${drain_status}" -eq 2 ] && python -c \
+              'import json, sys; sys.exit(not isinstance(json.load(open("drain-receipts.json")), list))' \
+              2>/dev/null; then
+              drain_status=0
+            fi
+            if [ "${drain_status}" -ne 0 ]; then
               echo "::warning::draining earlier feedback failed; it stays in the outbox"
               echo '[]' > drain-receipts.json
             fi

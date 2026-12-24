@@ -22,7 +22,20 @@ class FeedbackDeliveryError(FeedbackError):
 
 
 class PermanentDeliveryError(FeedbackDeliveryError):
-    """Delivery failed permanently and must not be retried."""
+    """Delivery failed permanently and must not be retried.
+
+    ``status_code`` is the provider's HTTP status when the refusal was an HTTP
+    response. It is the only part of the response the error carries.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class RetryableDeliveryError(FeedbackDeliveryError):

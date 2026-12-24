@@ -91,7 +91,8 @@ class HTTPSFeedbackTransport:
                 response_body = response.read(1024 * 1024)
                 if response.status not in SUCCESS:
                     raise PermanentDeliveryError(
-                        f"feedback endpoint returned HTTP {response.status}"
+                        f"feedback endpoint returned HTTP {response.status}",
+                        status_code=response.status,
                     )
                 return DeliveryResponse(
                     transport=self.name,
@@ -117,7 +118,8 @@ class HTTPSFeedbackTransport:
                     ),
                 ) from error
             raise PermanentDeliveryError(
-                f"non-retryable feedback HTTP response {error.code}"
+                f"non-retryable feedback HTTP response {error.code}",
+                status_code=error.code,
             ) from error
         except URLError as error:
             raise RetryableDeliveryError("feedback endpoint is unavailable") from error
