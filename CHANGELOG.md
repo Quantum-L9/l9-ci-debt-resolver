@@ -6,6 +6,13 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-24
+
+Everything merged after 0.9.0. A minor release in the 0.x series: the feedback
+path gains re-sending of earlier undelivered events, and `drain-feedback`
+changes its exit code. A caller that relied on `drain-feedback` exiting 0 when
+a record was not delivered must now read exit 2.
+
 ### Added
 
 - A feedback event can name the repository a central run's job evaluated, as
@@ -30,6 +37,10 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 - `drain-feedback` exits 2 when a record it tried was not delivered, as
   `publish-feedback` does; it exited 0 whatever the receipts said. The receipts
   are still printed, and `resolver-feedback.yml` reads them on exit 2.
+- The round-trip witness of `phase-6-pr-repair-delegation.yml` checks out
+  `l9-pr-repair` at one reviewed commit (v0.5.0). It took a ref typed into the
+  dispatch. A contract test refuses a phase workflow that picks a revision at
+  run time.
 
 ## 0.9.0 - 2026-12-23
 
