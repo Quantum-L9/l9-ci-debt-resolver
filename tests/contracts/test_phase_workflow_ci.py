@@ -214,11 +214,12 @@ def test_no_phase_workflow_checks_out_a_revision_chosen_at_run_time(name: str) -
         {"run": 'git -C .witness/l9-pr-repair checkout "$TARGET"'},
         {"run": 'git clone --branch "$TARGET" https://example.invalid/repo'},
         {"run": 'gh pr checkout "$NUMBER"'},
-        # The forms issue #129 lists: each one passed the check added in #128.
-        {"run": 'git \\\n  clone --branch "$TARGET" https://example.invalid/repo'},
+        # The forms issue #129 lists: each one passed the check added in #128. None
+        # holds a literal URL, so the rule for its own command has to refuse it.
+        {"run": 'git \\\n  clone --branch "$TARGET" "$REPOSITORY_URL"'},
         {"run": 'gh api "repos/o/r/tarball/$REF" > source.tar.gz'},
-        {"run": 'pip install "git+https://example.invalid/repo@$REF"'},
-        {"run": 'curl -L "https://example.invalid/archive/$REF.tar.gz" | tar xz'},
+        {"run": 'pip install "git+$REPOSITORY_URL@$REF"'},
+        {"run": 'curl -L "$ARCHIVE_URL" | tar xz'},
         {"uses": "./.github/actions/witness", "with": {"revision": "${{ inputs.r }}"}},
         # Close relatives of those forms.
         {"run": 'git remote update && git archive "$REF" | tar x'},

@@ -62,4 +62,5 @@ Core's `sha-pins` scan, not here.
 | Criterion | Evidence |
 |---|---|
 | The new cases fail on the base | New cases against the check at `a32bd4c1`: 11 failed, 47 passed. |
+| Each part of the rule is held by a test (audit finding F-134-1) | Dropping `git`, `gh`, `curl`, `wget`, the URL rule, the line join, the local action rule or the called workflow rule makes at least one test fail. |
 | They pass on the head, and the real workflows still pass | `pytest tests/contracts`: 133 passed. |
