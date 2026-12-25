@@ -6,6 +6,9 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- `make check` passes again with rpds-py 2026.12.2: mypy no longer reads its
+  stub, which uses Python 3.12 syntax (#136).
+
 ## 0.10.0 - 2026-12-24
 
 Everything merged after 0.9.0. A minor release in the 0.x series: the feedback
