@@ -518,7 +518,9 @@ def test_a_stored_staged_record_is_absorbed_only_by_an_allowing_drain(
     assert len(list(earlier.glob("feedback_outbox_*.json"))) == 1
     allowing = FeedbackOutbox(directory=tmp_path / "allowed", emission_policy=STAGE_ON)
     allowing.absorb(earlier)
-    (record,) = allowing.pending()
+    pending = allowing.pending()
+    assert len(pending) == 1
+    record = pending[0]
     assert record.event.observed_stage == "schedule"
 
 
@@ -684,7 +686,8 @@ def test_with_the_default_the_events_are_byte_for_byte_the_same(
     for name, built in plain.items():
         assert OBSERVED_STAGE_FIELD not in built
         opted = dict(staged[name])
-        assert opted.pop(OBSERVED_STAGE_FIELD) == "pull_request"
+        observed_stage = opted.pop(OBSERVED_STAGE_FIELD)
+        assert observed_stage == "pull_request"
         # `occurred_at` is the build time of each run.
         opted.pop("occurred_at")
         assert opted == {k: v for k, v in built.items() if k != "occurred_at"}
