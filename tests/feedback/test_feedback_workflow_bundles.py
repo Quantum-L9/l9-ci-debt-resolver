@@ -37,8 +37,13 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "resolver-feedback.yml"
 REPOSITORY = "Quantum-L9/example"
 RUN_ID = "46599440005"
+# The calling run, where build-only keeps its record.
+HOST_RUN_ID = "51600000000"
 HEAD_SHA = "5ea41a6b" + "0" * 32
 USABLE_IF = "steps.acquire.outputs.usable == 'true'"
+# The publish step also needs `publish`, which is true unless the caller says
+# otherwise (build-only, docs/specs/RES-BUILD-ONLY.md).
+PUBLISH_IF = "inputs.publish && " + USABLE_IF
 # The build-feedback-event flags of the resolver at the workflow's floor
 # (RESOLVER_FLOOR; the set was captured at 0e392ae, the merge of #86). The
 # workflow installs the caller's resolver_revision, which descends from the
@@ -211,6 +216,8 @@ class _Job:
             "L9_FEEDBACK_PSEUDONYM_KEY": "k" * 32,
             "L9_FEEDBACK_TOKEN": "token-not-used",
         }
+        # The `publish` input; False is build-only.
+        self.publish = True
         self.env = {
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -241,8 +248,9 @@ class _Job:
             "Publish feedback",
         ):
             step = steps[name]
-            assert step.get("if") == USABLE_IF, name
-            if self.outputs().get("usable") == "true":
+            sends = name == "Publish feedback"
+            assert step.get("if") == (PUBLISH_IF if sends else USABLE_IF), name
+            if self.outputs().get("usable") == "true" and (self.publish or not sends):
                 self._step(step)
             if name == until:
                 break
@@ -270,8 +278,21 @@ class _Job:
     def _expression(self, match: re.Match[str]) -> str:
         """Evaluate the few expressions the job's `env:` blocks use."""
         expression = match.group(1)
+        publish = "true" if self.publish else "false"
         known = {
             "github.token": "token-not-used",
+            # An optional secret the caller did not pass is the empty string.
+            "secrets.L9_ACQUIRE_TOKEN || github.token": (
+                self.secrets.get("L9_ACQUIRE_TOKEN") or "token-not-used"
+            ),
+            "inputs.publish": publish,
+            "inputs.publish && steps.sdk.outputs.head-branch || 'unknown'": (
+                (self.outputs().get("head-branch") or "unknown")
+                if self.publish
+                else "unknown"
+            ),
+            "github.run_id": HOST_RUN_ID,
+            "github.run_attempt": "1",
             "inputs.repository || github.repository": REPOSITORY,
             "inputs.run-id": RUN_ID,
             "inputs.attempt-number": "1",
