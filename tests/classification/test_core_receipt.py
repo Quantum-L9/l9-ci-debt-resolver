@@ -29,6 +29,7 @@ from l9_debt_resolver.acquisition.core_receipt import (
     parse_core_receipt_facts,
     reduce_core_receipt,
 )
+from l9_debt_resolver.classification import core_receipt as receipt_module
 from l9_debt_resolver.classification.core_receipt import (
     LIMITATION_CEILING,
     LIMITATION_CHECK_AMBIGUOUS,
@@ -38,7 +39,11 @@ from l9_debt_resolver.classification.core_receipt import (
     RECEIPT_SOURCE,
     receipt_signals,
 )
-from l9_debt_resolver.classification.engine import RootCauseClassifier
+from l9_debt_resolver.classification.engine import (
+    _ALLOWED_CATEGORIES,
+    ELIGIBILITY_NOT_RAISED,
+    RootCauseClassifier,
+)
 from l9_debt_resolver.classification.models import ClassificationTrace
 from l9_debt_resolver.correlation.models import EvidenceBundle
 from l9_debt_resolver.feedback.builder import _confidence_bucket
@@ -322,15 +327,97 @@ async def test_a_receipt_alone_classifies_but_authorizes_no_remediation() -> Non
     assert trace.category == "test_failure"
     assert trace.confidence == 0.70
     assert trace.remediation_eligibility == "unsupported"
-    assert any("authorizes none" in item for item in trace.limitations)
+    assert ELIGIBILITY_NOT_RAISED in trace.limitations
     assert {signal.source for signal in trace.matched_signals} == {RECEIPT_SOURCE}
 
 
 @pytest.mark.asyncio
-async def test_a_receipt_with_a_log_signature_keeps_eligibility_by_confidence() -> None:
+@pytest.mark.parametrize(("name", "log", "before", "after"), CASES)
+async def test_the_receipt_never_changes_eligibility(
+    name: str, log: str, before: tuple[str, str], after: tuple[str, str]
+) -> None:
+    """Eligibility with the receipt is eligibility without it, in every case."""
+    del before, after
+    without = await _classify(log, None)
+    with_receipt = await _classify(log, _facts(name))
+    assert with_receipt.remediation_eligibility == without.remediation_eligibility
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_with_a_log_signature_does_not_become_automatic() -> None:
+    """0.45 + 0.30 from the log is `approval_required`; 0.99 with the receipt
+    would be `automatic`. It stays where the log alone put it."""
+    without = await _classify(PYTEST_LOG, None)
+    assert without.remediation_eligibility == "approval_required"
     trace = await _classify(PYTEST_LOG, _facts("test-phase-failed"))
+    assert _confidence_bucket(trace.confidence) == "very_high"
+    assert trace.remediation_eligibility == "approval_required"
+    assert ELIGIBILITY_NOT_RAISED in trace.limitations
+
+
+@pytest.mark.asyncio
+async def test_what_was_automatic_without_the_receipt_stays_automatic() -> None:
+    value = _bundle(PYTEST_LOG, _facts("test-phase-failed"))
+    value = dataclasses.replace(
+        value, evidence=dataclasses.replace(value.evidence, failed_command="pytest")
+    )
+    plain = dataclasses.replace(
+        value,
+        evidence=dataclasses.replace(
+            value.evidence, artifact_provenance=bundle().evidence.artifact_provenance
+        ),
+    )
+    classifier = RootCauseClassifier()
+    without = await classifier.classify(bundle=plain, correlation=correlation())
+    assert without.remediation_eligibility == "automatic"
+    trace = await classifier.classify(bundle=value, correlation=correlation())
     assert trace.remediation_eligibility == "automatic"
-    assert not any("authorizes none" in item for item in trace.limitations)
+    assert ELIGIBILITY_NOT_RAISED not in trace.limitations
+
+
+@pytest.mark.asyncio
+async def test_a_disagreeing_receipt_can_only_lower_eligibility() -> None:
+    order = ["unsupported", "approval_required", "automatic"]
+    without = await _classify(PYTEST_LOG + RUFF_LOG, None)
+    trace = await _classify(PYTEST_LOG + RUFF_LOG, _facts("check-phase-failed"))
+    assert order.index(trace.remediation_eligibility) <= order.index(
+        without.remediation_eligibility
+    )
+
+
+LOGS = [PYTEST_LOG, RUFF_LOG, MYPY_LOG, INSTALL_LOG, SILENT_LOG, PYTEST_LOG + RUFF_LOG]
+
+
+@pytest.mark.asyncio
+async def test_every_new_limitation_is_a_fixed_closed_string() -> None:
+    """Nothing of the run is interpolated: no step name, path, command or log
+    text. The one variable part is a list of category names."""
+    fixed = {
+        value
+        for name, value in vars(receipt_module).items()
+        if name.startswith("LIMITATION_")
+    } | {ELIGIBILITY_NOT_RAISED}
+    prefix, suffix = (
+        "failed-log signals disagree with the Core receipt: ",
+        "; the receipt decides",
+    )
+    seen: set[str] = set()
+    for path in sorted(SYNTHETIC.glob("*-*.json")):
+        facts = _facts(path.stem)
+        for log in LOGS:
+            with_receipt = await _classify(log, facts)
+            without = await _classify(log, None)
+            seen |= set(with_receipt.limitations) - set(without.limitations)
+    for limitation in seen:
+        if limitation.startswith("ambiguous root-cause signals: "):
+            continue  # the tie rule of before: category names and a score
+        if limitation.startswith(prefix):
+            assert limitation.endswith(suffix)
+            names = limitation[len(prefix) : -len(suffix)].split(", ")
+            assert set(names) <= _ALLOWED_CATEGORIES
+            continue
+        assert limitation in fixed, limitation
+    assert ELIGIBILITY_NOT_RAISED in seen
 
 
 @pytest.mark.asyncio

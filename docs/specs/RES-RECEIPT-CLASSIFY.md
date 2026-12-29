@@ -75,9 +75,17 @@ Source `core_receipt`, weight 0.70. The receipt must record its own job as faile
 - The receipt decides the candidate categories. Other signals add to a candidate's score. None of them can outvote the receipt.
 - A failed-log signal for another category is recorded as the limitation `failed-log signals disagree with the Core receipt: <categories>; the receipt decides`, and stays in the trace.
 - Explicit sources are now `failed_log`, `core_receipt` and `failed_step`. A category resting on none of them is still `unsupported`.
-- Remediation eligibility above `unsupported` still needs a `failed_log` signal. A receipt alone classifies and authorizes no repair.
+- Eligibility-neutral: see below.
 - `core_receipt` signals are no part of the failure fingerprint. One failure seen with a receipt (pull request) and without (nightly sink, which uploads none) keeps one fingerprint when the category agrees.
 - Bucket thresholds, `ADR-RESOLVER-012` and every existing rule are unchanged.
+
+## Eligibility is never raised
+
+The operator asked for classification, not for widening what may be remediated. `classification/engine.py` classifies each bundle a second time without the receipt and without the credential rule, and caps remediation eligibility at that result (`unsupported` < `approval_required` < `automatic`). Category and confidence are not capped, so the two are separated only at this point: confidence still comes from the full score, eligibility from the lower of the two. A receipt plus a pytest signature scores 0.99 (`very_high`) and stays `approval_required`, as the log alone had it. When the cap applies, the fixed limitation `remediation eligibility is not raised by the Core receipt or the credential rule; it is what the failed log alone supports` is recorded. A disagreeing receipt can lower eligibility; nothing raises it.
+
+## Limitation strings are closed
+
+Every limitation this change adds is a fixed sentence (`classification/core_receipt.py` `LIMITATION_*`, `engine.py` `ELIGIBILITY_NOT_RAISED`). One has a variable part: `failed-log signals disagree with the Core receipt: <names>; the receipt decides`, where the names are category names from the closed category vocabulary. No repository text, step name, path, command or log fragment is interpolated. Test: `test_every_new_limitation_is_a_fixed_closed_string`.
 
 ## The missing-credential rule
 

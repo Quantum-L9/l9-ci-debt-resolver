@@ -13,7 +13,8 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
   failed phase then decides the category (`test`: `test_failure`, `setup`:
   `dependency`, `validate`: `configuration`, `check`: `lint_failure` or
   `type_failure` by the log's tool signature), at confidence `medium` or
-  higher. A receipt alone authorizes no remediation. One new rule classifies a
+  higher. Remediation eligibility is never raised: it stays what the failed
+  log alone supports. One new rule classifies a
   job that stopped at a missing credential or token as `infrastructure`. A run
   without a receipt or a credential gate is classified exactly as before, and
   no contract changes (`docs/specs/RES-RECEIPT-CLASSIFY.md`,

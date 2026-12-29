@@ -24,9 +24,13 @@ inference from text.
   the complete current failed log, and a receipt is bound only to the run and
   attempt it names. A missing, unreadable or foreign receipt contributes
   nothing.
-- ADR-RESOLVER-012 stands. Remediation eligibility above `unsupported` still
-  requires a failed-log tool signature: a receipt alone classifies and
-  authorizes no repair.
+- ADR-RESOLVER-012 stands, and this decision is eligibility-neutral: the
+  receipt and the credential rule never raise remediation eligibility. It is
+  capped at what the same evidence gets without them; category and confidence
+  are not capped. A receipt alone therefore authorizes no repair.
+- Every limitation this decision adds is a fixed sentence. The one variable
+  part is a list of category names from the closed vocabulary; nothing of the
+  run (step name, path, command, log text) is interpolated.
 - ADR-RESOLVER-019 stands. `core_receipt` signals are no part of the failure
   fingerprint.
 - ADR-RESOLVER-029 stands. An omission-gate failure is attributed there and is

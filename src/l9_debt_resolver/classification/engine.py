@@ -39,14 +39,33 @@ class RootCauseClassifier:
         bundle: EvidenceBundle,
         correlation: RepositoryCorrelation,
     ) -> ClassificationTrace:
+        return await self._classify(
+            bundle=bundle,
+            correlation=correlation,
+            structured=True,
+        )
+
+    async def _classify(
+        self,
+        *,
+        bundle: EvidenceBundle,
+        correlation: RepositoryCorrelation,
+        structured: bool,
+    ) -> ClassificationTrace:
+        """`structured=False` is the classification of before ADR-RESOLVER-032:
+        no Core receipt and no credential rule. Its eligibility is the ceiling
+        of the structured one."""
         if bundle.evidence.log_completeness != "complete":
             raise ValueError("classification requires complete runtime-log evidence")
         signals = self._collect_signals(
             bundle=bundle,
             correlation=correlation,
+            precondition=structured,
         )
-        receipt, receipt_limitations = receipt_signals(
-            getattr(bundle.evidence, "artifact_provenance", None)
+        receipt, receipt_limitations = (
+            receipt_signals(getattr(bundle.evidence, "artifact_provenance", None))
+            if structured
+            else ((), ())
         )
         if receipt:
             signals = _sorted_signals((*signals, *receipt))
@@ -143,16 +162,23 @@ class RootCauseClassifier:
             eligibility = "approval_required"
         else:
             eligibility = "unsupported"
-        if eligibility != "unsupported" and not any(
-            signal.source == "failed_log" for signal in signals
+        if receipt or any(
+            signal.signal == CREDENTIAL_PRECONDITION.name for signal in signals
         ):
-            # A receipt classifies; it does not authorize a repair. Remediation
-            # still needs a tool signature from the failed log itself.
-            eligibility = "unsupported"
-            limitations.add(
-                "remediation requires an explicit failed-log tool signature; "
-                "the Core receipt alone classifies and authorizes none"
-            )
+            # Eligibility-neutral (ADR-RESOLVER-032): the receipt and the
+            # credential rule classify; they never widen what may be
+            # remediated. Eligibility is capped at what the same evidence gets
+            # without them. Category and confidence are not capped.
+            without = (
+                await self._classify(
+                    bundle=bundle,
+                    correlation=correlation,
+                    structured=False,
+                )
+            ).remediation_eligibility
+            if _ELIGIBILITY_ORDER[eligibility] > _ELIGIBILITY_ORDER[without]:
+                eligibility = without
+                limitations.add(ELIGIBILITY_NOT_RAISED)
         affected_entities = tuple(
             entity.entity_id for entity in correlation.repository_entities
         )
@@ -204,6 +230,7 @@ class RootCauseClassifier:
         *,
         bundle: EvidenceBundle,
         correlation: RepositoryCorrelation,
+        precondition: bool = True,
     ) -> tuple[ClassificationSignal, ...]:
         signals: list[ClassificationSignal] = []
         for rule in RULES:
@@ -217,7 +244,7 @@ class RootCauseClassifier:
                     )
                 )
         command = bundle.evidence.failed_command or ""
-        if not signals:
+        if precondition and not signals:
             # The one precondition rule: no tool signature anywhere in the
             # log, and a credential gate named by the failed step or by an
             # error annotation.
@@ -305,6 +332,14 @@ def _sorted_signals(
 
 
 _SCORE_TIE_TOLERANCE = 1e-9
+
+_ELIGIBILITY_ORDER = {"unsupported": 0, "approval_required": 1, "automatic": 2}
+#: Fixed sentence: recorded when the structured signals would have raised
+#: remediation eligibility and the cap kept it where it was.
+ELIGIBILITY_NOT_RAISED = (
+    "remediation eligibility is not raised by the Core receipt or the "
+    "credential rule; it is what the failed log alone supports"
+)
 
 FAILURE_FINGERPRINT_VERSION = 2
 

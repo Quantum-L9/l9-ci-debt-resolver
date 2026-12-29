@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import pytest
 
+from l9_debt_resolver.classification.engine import RootCauseClassifier
 from l9_debt_resolver.classification.rules import CREDENTIAL_PRECONDITION
 from l9_debt_resolver.feedback.builder import _confidence_bucket
-from tests.classification.test_noise import _classify
+from tests.classification.test_engine import correlation
+from tests.classification.test_noise import _bundle, _classify
 
 EXIT = "##[error]Process completed with exit code 1.\n"
 PLAIN = "Run python scripts/proof.py\n" + EXIT
@@ -128,3 +130,20 @@ async def test_near_misses_are_not_a_credential_precondition(
 def test_it_is_one_rule() -> None:
     assert CREDENTIAL_PRECONDITION.name == "credential_precondition"
     assert CREDENTIAL_PRECONDITION.category == "infrastructure"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", HARVEST_STEPS)
+async def test_the_credential_rule_never_changes_eligibility(step: str) -> None:
+    """Without the rule the same bundle is `unsupported`; so it stays."""
+    classifier = RootCauseClassifier()
+    value = _bundle(PLAIN, step)
+    with_rule = await classifier.classify(bundle=value, correlation=correlation())
+    without = await classifier._classify(
+        bundle=value, correlation=correlation(), structured=False
+    )
+    assert "credential_precondition" not in {
+        signal.signal for signal in without.matched_signals
+    }
+    assert with_rule.remediation_eligibility == without.remediation_eligibility
+    assert with_rule.remediation_eligibility == "unsupported"
