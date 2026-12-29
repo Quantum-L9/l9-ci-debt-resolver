@@ -21,6 +21,7 @@ from .models import (
     DeliveryReceipt,
     FeedbackEvent,
     OutboxRecord,
+    feedback_event_from_document,
 )
 from .privacy import validate_feedback_event
 
@@ -258,26 +259,10 @@ def _parse_record(
     if not isinstance(value, dict):
         raise ValueError("outbox record must be an object")
     event_value = value["event"]
-    observed_stage = event_value.get("observed_stage")
-    if "observed_stage" in event_value and not isinstance(observed_stage, str):
-        # Refused, not dropped: a record never says less than it was stored with.
-        raise ValueError("outbox record observed_stage must be a string")
-    event = FeedbackEvent(
-        event_id=event_value["event_id"],
-        idempotency_key=(event_value["idempotency_key"]),
-        event_type=event_value["event_type"],
-        repository_pseudonym=(event_value["repository_pseudonym"]),
-        provider=event_value["provider"],
-        resolver_version=(event_value["resolver_version"]),
-        occurred_at=event_value["occurred_at"],
-        failure=dict(event_value["failure"]),
-        resolution=dict(event_value["resolution"]),
-        validation=dict(event_value["validation"]),
-        correlation=dict(event_value["correlation"]),
-        provenance=dict(event_value["provenance"]),
-        limitations=tuple(event_value["limitations"]),
-        observed_stage=observed_stage,
-    )
+    if not isinstance(event_value, dict):
+        raise ValueError("outbox record event must be an object")
+    # Refused, not dropped: a record never says less than it was stored with.
+    event = feedback_event_from_document(event_value)
     receipt_value = value.get("receipt")
     receipt = (
         DeliveryReceipt(

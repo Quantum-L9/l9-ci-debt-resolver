@@ -71,6 +71,49 @@ class FeedbackEvent:
         }
 
 
+#: The optional top-level properties of `l9.intelligence-feedback-event/v1`,
+#: as `FeedbackEvent` fields. Every reader of a stored event goes through
+#: `feedback_event_from_document`, which carries each of them, so reading an
+#: event back never says less than it was written with. A schema property
+#: missing here fails `tests/feedback/test_optional_field_round_trip.py`.
+OPTIONAL_EVENT_FIELDS = ("subject_pseudonym", "observed_stage")
+
+
+def feedback_event_from_document(value: dict[str, Any]) -> FeedbackEvent:
+    """A stored event, with every optional property it carries.
+
+    The one constructor for an event read back from disk (the publish input
+    and the outbox). An optional property that is present but is not a string
+    is refused, never dropped: `subject_pseudonym` used to be left out here,
+    so an event built with it would have been delivered without it (FW-D7).
+    Whether a property may leave is the emission policy's decision, made on
+    the whole document, and it refuses rather than strips.
+    """
+    optional: dict[str, str] = {}
+    for name in OPTIONAL_EVENT_FIELDS:
+        if name not in value:
+            continue
+        if not isinstance(value[name], str):
+            raise ValueError(f"feedback event {name} must be a string")
+        optional[name] = value[name]
+    return FeedbackEvent(
+        event_id=value["event_id"],
+        idempotency_key=value["idempotency_key"],
+        event_type=value["event_type"],
+        repository_pseudonym=value["repository_pseudonym"],
+        provider=value["provider"],
+        resolver_version=value["resolver_version"],
+        occurred_at=value["occurred_at"],
+        failure=dict(value["failure"]),
+        resolution=dict(value["resolution"]),
+        validation=dict(value["validation"]),
+        correlation=dict(value["correlation"]),
+        provenance=dict(value["provenance"]),
+        limitations=tuple(value["limitations"]),
+        **optional,
+    )
+
+
 @dataclass(frozen=True)
 class DeliveryResponse:
     transport: str
