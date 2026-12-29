@@ -94,6 +94,8 @@ def test_existing_callers_owe_nothing_new() -> None:
         "attempt-number",
         "resolver_revision",
         "publish",
+        # Optional, default false (tests/contracts/test_observed_stage.py).
+        "include-observed-stage",
     }
     required_inputs = {n for n, spec in call["inputs"].items() if spec.get("required")}
     assert required_inputs == {"run-id", "resolver_revision"}

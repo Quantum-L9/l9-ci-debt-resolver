@@ -26,6 +26,12 @@
 # kept as the artifact
 # `resolver-feedback-built-<repository slug>-<run id>-<attempt>-<caller run id>-<caller attempt>`.
 # docs/specs/RES-BUILD-ONLY.md.
+#
+# Observed stage (`include-observed-stage: true`, 2026-12-29): each event also
+# states `observed_stage`, derived from the failed run's own event. Off by
+# default, and a publishing caller leaves it off until the deployed ingress
+# accepts the property. The build-only record names the stage either way.
+# docs/specs/RES-OBSERVED-STAGE.md.
 name: RESOLVER Feedback
 on:
   workflow_call:
@@ -63,6 +69,16 @@ on:
         required: false
         type: boolean
         default: true
+      include-observed-stage:
+        description: >-
+          State `observed_stage` (pull_request, merge_group, push, schedule,
+          manual) in each event, derived from the failed run's own event. The
+          deployed ingress quarantines an event that carries a property it
+          does not know: leave this `false` for a publishing run until that
+          ingress accepts `observed_stage`.
+        required: false
+        type: boolean
+        default: false
     secrets:
       L9_FEEDBACK_TOKEN:
         required: true
@@ -163,6 +179,7 @@ jobs:
           HOST_REPOSITORY: ${{ github.repository }}
           HOST_RUN_ID: ${{ github.run_id }}
           L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
           mkdir -p resolver-feedback-outbox feedback-backlog
@@ -243,6 +260,13 @@ jobs:
           for directory in feedback-backlog/*/; do
             ABSORB+=(--absorb "${directory%/}")
           done
+          # Opt-in only: an earlier record that states `observed_stage` is
+          # sent again only by a run that states it too. Any other run leaves
+          # that record where it is.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ] && [[ "${drain_help}" == *"--allow-observed-stage"* ]]; then
+            STAGE=(--allow-observed-stage)
+          fi
           echo '[]' > drain-receipts.json
           if [ "${#ABSORB[@]}" -gt 0 ]; then
             # The destination matches the publish step below.
@@ -257,6 +281,7 @@ jobs:
               --stop-when-unavailable \
               --transport https \
               --destination https://feedback.quantumaipartners.com/api/v1/events \
+              ${STAGE[@]+"${STAGE[@]}"} \
               > drain-receipts.json || drain_status=$?
             if [ "${drain_status}" -eq 2 ] && python -c \
               'import json, sys; sys.exit(not isinstance(json.load(open("drain-receipts.json")), list))' \
@@ -760,8 +785,21 @@ jobs:
           HEAD_BRANCH: ${{ inputs.publish && steps.sdk.outputs.head-branch || 'unknown' }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
+          # Opt-in only (docs/specs/RES-OBSERVED-STAGE.md). The stage is
+          # derived by the resolver from the run event acquisition recorded in
+          # acquisition.json, never passed as a value. A resolver revision
+          # that predates the option leaves the property out.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ]; then
+            if [[ "$(l9-debt-resolver build-feedback-event --help)" == *"--observed-stage-from-acquisition"* ]]; then
+              STAGE=(--observed-stage-from-acquisition acquisition.json)
+            else
+              echo "::warning::this resolver revision cannot state observed_stage; the events leave it out"
+            fi
+          fi
           # The knowledge comes from the lookup step, bound to the head when it
           # was analysed at a pull-request merge commit, or its absence is named.
           # `per_bundle`: the failed run carried its own bundles, and each
@@ -814,6 +852,7 @@ jobs:
               --run-id "${RUN_ID}" \
               --branch "${HEAD_BRANCH}" \
               --attempt-number "${ATTEMPT_NUMBER}" \
+              ${STAGE[@]+"${STAGE[@]}"} \
               --output "feedback-events/event_${name#evidence_}"
           done
 
@@ -822,8 +861,15 @@ jobs:
         env:
           L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
           BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
+          # Opt-in only: without it an event that states `observed_stage` is
+          # refused here and nothing of it is sent.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ] && [[ "$(l9-debt-resolver publish-feedback --help)" == *"--allow-observed-stage"* ]]; then
+            STAGE=(--allow-observed-stage)
+          fi
           export LC_ALL=C
           shopt -s nullglob
           events=(feedback-events/event_*.json)
@@ -839,7 +885,8 @@ jobs:
               --event "${event}" \
               --outbox resolver-feedback-outbox \
               --transport https \
-              --destination https://feedback.quantumaipartners.com/api/v1/events; then
+              --destination https://feedback.quantumaipartners.com/api/v1/events \
+              ${STAGE[@]+"${STAGE[@]}"}; then
               echo "::error::publish failed for ${event}"
               failed=$((failed + 1))
             fi
@@ -907,6 +954,18 @@ jobs:
           except (OSError, ValueError):
               report = None
           report = report if isinstance(report, dict) else {}
+          # Where the failed run was seen, derived by the resolver from the
+          # run event acquisition recorded. null: no report, no run event, an
+          # event the stage table does not know, or a resolver revision that
+          # predates the table. Never a guess, and no part of any event here.
+          try:
+              from l9_debt_resolver.feedback.observed_stage import observed_stage_for_run_event
+          except ImportError:
+              observed_stage = None
+          else:
+              observed_stage = observed_stage_for_run_event(report.get("run_event"))
+          if observed_stage is not None:
+              shaped("observed_stage", observed_stage)
           bundle_count = os.environ.get("BUNDLE_COUNT", "")
           events = []
           for path in sorted(pathlib.Path("feedback-events").glob("event_*.json")):
@@ -934,6 +993,7 @@ jobs:
                   "run_id": run_id,
                   "run_attempt": int(attempt),
               },
+              "observed_stage": observed_stage,
               "acquisition": {
                   # null: acquisition ended without a report.
                   "terminal_state": optional_name(report.get("terminal_state")),

@@ -46,6 +46,7 @@ Artifact name: `resolver-feedback-built-<repository slug>-<run id>-<attempt>-<ca
 | `acquisition` | `terminal_state` (null when acquisition left no report), `bundle_count` |
 | `sdk_evidence` | `status` and `reason` of the SDK lookup |
 | `event_count`, `events` | one entry per built event |
+| `observed_stage` | the stage derived for the failed run, or `null` (`RES-OBSERVED-STAGE.md`) |
 
 Each entry of `events` keeps `event_id`, `event_type`, `fingerprint`, `category`, `confidence_bucket`, `terminal_state`, `validation_result`, and the counts `finding_count`, `contract_count`, `entity_count`, `related_test_count`, `limitation_count`. The record is written whenever acquisition ran, also when the job fails. A value that is not of its contract shape fails the step and no record is kept.
 

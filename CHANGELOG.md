@@ -6,6 +6,17 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- A feedback event can say where the failure was seen: the optional
+  `observed_stage` (`pull_request`, `merge_group`, `push`, `schedule`,
+  `manual`), derived from the failed run's own GitHub event. It is no part of
+  the event id. Off by default: `build-feedback-event` states it only with
+  `--observed-stage-from-acquisition`, `publish-feedback` and `drain-feedback`
+  send it only with `--allow-observed-stage`, and `resolver-feedback.yml` only
+  with `include-observed-stage: true` (default `false`). Leave it off for a
+  publishing run until the deployed ingress accepts the property. The
+  acquisition report gains the run's `run_event`, and the build-only record
+  always names the derived `observed_stage`. Existing callers build
+  byte-identical events (`docs/specs/RES-OBSERVED-STAGE.md`, 2026-12-29).
 - `resolver-feedback.yml` takes `publish` (boolean, default `true`). With
   `publish: false` it builds the events and sends nothing: no drain, no
   publish, no outbox. A reduced record of what was built is kept as the

@@ -37,11 +37,13 @@ from .delegation.privacy import validate_request
 from .delegation.proposal import load_proposal
 from .feedback.builder import build_feedback_event
 from .feedback.delivery import FeedbackDeliveryService
+from .feedback.emission import DEFAULT_EMISSION_POLICY, FeedbackEmissionPolicy
 from .feedback.file_transport import JSONFileFeedbackTransport
 from .feedback.http_transport import HTTPSFeedbackTransport
 from .feedback.identity import stable_hash
 from .feedback.loader import load_feedback_event
 from .feedback.observation import observed_failure_outcome
+from .feedback.observed_stage import observed_stage_from_acquisition_report
 from .feedback.outbox import FeedbackOutbox
 from .feedback.privacy import validate_feedback_event
 from .feedback.protocol import FeedbackTransport
@@ -549,6 +551,21 @@ def build_parser() -> argparse.ArgumentParser:
             "(>= 32 bytes). The key never appears in the event or in argv."
         ),
     )
+    feedback_build.add_argument(
+        "--observed-stage-from-acquisition",
+        type=Path,
+        default=None,
+        metavar="ACQUISITION_REPORT",
+        help=(
+            "Opt-in. The l9.acquisition-report/v1 that acquire-github-run "
+            "printed for this run. The event then states `observed_stage`, "
+            "derived from that report's `run_event`; a report that names no "
+            "event the stage table knows leaves the property out. Without this "
+            "option the event never carries it. Use it for an event that will "
+            "be published only once the deployed ingress accepts the property "
+            "(docs/specs/RES-OBSERVED-STAGE.md)."
+        ),
+    )
     feedback_build.add_argument("--output", type=Path)
 
     # ADR-RESOLVER-031 shipped `delegation.incident.observe` with no caller.
@@ -742,6 +759,15 @@ def build_parser() -> argparse.ArgumentParser:
             default="L9_FEEDBACK_TOKEN",
             help="Environment variable holding the bearer token for https",
         )
+        feedback.add_argument(
+            "--allow-observed-stage",
+            action="store_true",
+            help=(
+                "Opt-in. Send an event that states `observed_stage`. Without "
+                "it such an event is refused and stays where it is "
+                "(docs/specs/RES-OBSERVED-STAGE.md)."
+            ),
+        )
     return parser
 
 
@@ -844,6 +870,17 @@ async def remediate_offline(
     return result.as_dict()
 
 
+def _delivery_emission_policy(*, allow_observed_stage: bool) -> FeedbackEmissionPolicy:
+    """The emission policy of a publish or a drain.
+
+    Every switch keeps its default; `observed_stage` alone follows the caller's
+    explicit option (RES-OBSERVED-STAGE).
+    """
+    if not allow_observed_stage:
+        return DEFAULT_EMISSION_POLICY
+    return dataclasses.replace(DEFAULT_EMISSION_POLICY, observed_stage=True)
+
+
 def _feedback_transport(
     *,
     transport_name: str,
@@ -872,16 +909,19 @@ async def publish_feedback(
     transport_name: str,
     destination: str,
     token_environment: str,
+    allow_observed_stage: bool = False,
 ) -> dict[str, Any]:
     event = load_feedback_event(event_path)
+    policy = _delivery_emission_policy(allow_observed_stage=allow_observed_stage)
     service = ResolverFeedbackService(
         FeedbackDeliveryService(
-            outbox=FeedbackOutbox(directory=outbox_path),
+            outbox=FeedbackOutbox(directory=outbox_path, emission_policy=policy),
             transport=_feedback_transport(
                 transport_name=transport_name,
                 destination=destination,
                 token_environment=token_environment,
             ),
+            emission_policy=policy,
         )
     )
     receipt = await service.publish(event)
@@ -897,8 +937,10 @@ async def drain_feedback(
     absorb: Sequence[Path] = (),
     retry_exhausted: bool = False,
     stop_when_unavailable: bool = False,
+    allow_observed_stage: bool = False,
 ) -> list[dict[str, Any]]:
-    outbox = FeedbackOutbox(directory=outbox_path)
+    policy = _delivery_emission_policy(allow_observed_stage=allow_observed_stage)
+    outbox = FeedbackOutbox(directory=outbox_path, emission_policy=policy)
     for source in absorb:
         outbox.absorb(source)
     service = ResolverFeedbackService(
@@ -909,6 +951,7 @@ async def drain_feedback(
                 destination=destination,
                 token_environment=token_environment,
             ),
+            emission_policy=policy,
         )
     )
     receipts = await service.drain_outbox(
@@ -1238,8 +1281,29 @@ def main() -> int:
             run_id=arguments.run_id,
             branch=arguments.branch,
         )
+        # Opt-in only. Without the option the stage is not derived and the
+        # builder is called exactly as before, so the event is byte for byte
+        # what it was.
+        stage_arguments: dict[str, Any] = {}
+        if arguments.observed_stage_from_acquisition is not None:
+            try:
+                observed_stage = observed_stage_from_acquisition_report(
+                    arguments.observed_stage_from_acquisition,
+                    repository=arguments.repository,
+                    run_id=arguments.run_id,
+                )
+            except ValueError as error:
+                raise SystemExit(f"build-feedback-event: {error}") from error
+            if observed_stage is not None:
+                stage_arguments = {
+                    "observed_stage": observed_stage,
+                    "emission_policy": dataclasses.replace(
+                        DEFAULT_EMISSION_POLICY, observed_stage=True
+                    ),
+                }
         event = build_feedback_event(
             repository=arguments.repository,
+            **stage_arguments,
             subject_repository=_evaluated_repository(bundle),
             pseudonym_key=key.encode("utf-8"),
             provider=arguments.provider,
@@ -1331,6 +1395,7 @@ def main() -> int:
                 transport_name=arguments.transport,
                 destination=arguments.destination,
                 token_environment=(arguments.token_environment),
+                allow_observed_stage=arguments.allow_observed_stage,
             )
         )
         emit(receipt)
@@ -1345,6 +1410,7 @@ def main() -> int:
                 absorb=arguments.absorb,
                 retry_exhausted=arguments.retry_exhausted,
                 stop_when_unavailable=arguments.stop_when_unavailable,
+                allow_observed_stage=arguments.allow_observed_stage,
             )
         )
         emit(receipts)

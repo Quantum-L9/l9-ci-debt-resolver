@@ -53,6 +53,17 @@
       "type": "string",
       "pattern": "^repository_[0-9a-f]{64}$"
     },
+    "observed_stage": {
+      "description": "Optional. Where the failure was seen, derived by the resolver from the failed run's own GitHub event and never taken from the caller: pull_request (pull_request, pull_request_target), merge_group, push, schedule, manual (workflow_dispatch, repository_dispatch). Absent means not stated, which is also what any other event gives. It is no part of event_id or idempotency_key. Emitted only on explicit opt-in (docs/specs/RES-OBSERVED-STAGE.md).",
+      "type": "string",
+      "enum": [
+        "pull_request",
+        "merge_group",
+        "push",
+        "schedule",
+        "manual"
+      ]
+    },
     "provider": {
       "type": "string",
       "minLength": 1,

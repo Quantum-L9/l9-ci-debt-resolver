@@ -176,6 +176,7 @@ class FailedLogAcquisitionService:
                     run_id=run_id,
                     run_status=run.status,
                     run_conclusion=run.conclusion,
+                    run_event=run.event,
                     failed_job_count=0,
                     evidence=(),
                     total_raw_bytes=0,
@@ -259,6 +260,7 @@ class FailedLogAcquisitionService:
                 run_id=run_id,
                 run_status=run.status,
                 run_conclusion=run.conclusion,
+                run_event=run.event,
                 failed_job_count=len(jobs),
                 evidence=evidence,
                 total_raw_bytes=sum(
