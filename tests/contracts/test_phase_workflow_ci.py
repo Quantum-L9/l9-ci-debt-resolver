@@ -8,10 +8,11 @@ main and by L9 Lint and Test elsewhere; the 85% floor is repo-test's, run by
 Core's nightly full suite. A phase workflow keeps its phase tests, nightly and
 on a pull request into another base.
 
-Each phase workflow installs its toolchain in one pip resolution and supersedes
-stale pull-request validations, while every main push keeps its own run. Neither
-change may cost a gate: the triggers, the validation steps, the coverage floor and
-the job identity are held here so an efficiency edit cannot quietly weaken them.
+Each phase workflow installs with the contract's `make setup`, which reads uv.lock
+(tests/contracts/test_locked_install.py), and supersedes stale pull-request
+validations, while every main push keeps its own run. Neither change may cost a
+gate: the triggers, the validation steps, the coverage floor and the job identity
+are held here so an efficiency edit cannot quietly weaken them.
 
 Amended (RES-CI-DEDUP, accepted by the repository owner 2026-12-19; see
 docs/specs/RES-CI-DEDUP.md): every main push ran the identical full suite, with
@@ -51,7 +52,7 @@ CONCURRENCY_GROUP = (
     "${{ github.event.pull_request.number || github.run_id }}"
 )
 CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
-INSTALL = "python -m pip install -e '.[dev]' -r requirements-ci.txt"
+INSTALL = ["make setup", 'echo "$PWD/.venv/bin" >> "$GITHUB_PATH"']
 # L6 / TEST-NIGHTLY (2026-12-21): a phase workflow runs its phase tests nightly
 # and on a pull request into another base; Core's required check owns every
 # pull request into main.
@@ -105,13 +106,13 @@ def test_concurrency_supersedes_only_stale_pull_request_runs(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", PHASE_WORKFLOWS)
-def test_install_is_one_resolution_of_both_pin_sources(name: str) -> None:
+def test_install_is_the_contracts_locked_setup(name: str) -> None:
     lines = [
         line.strip()
         for line in str(_steps(name)["Install"]["run"]).splitlines()
         if line.strip()
     ]
-    assert lines == ["python -m pip install --upgrade pip", INSTALL]
+    assert lines == INSTALL
 
 
 @pytest.mark.parametrize("name", PHASE_WORKFLOWS)
@@ -243,7 +244,7 @@ def test_the_checkout_rule_refuses_a_called_workflow(uses: str) -> None:
     "run",
     [
         "pytest tests/contracts tests/runtime",
-        "python -m pip install -e '.[dev]' -r requirements-ci.txt",
+        "make setup",
         'REVISION=$(git -C "$PR_REPAIR" rev-parse HEAD)',
         "git \\\n  rev-parse HEAD",
         "uv sync --locked",

@@ -161,3 +161,9 @@ ADMITTED_AND_CURRENT, bundle `@acbd296b0714`. Applied:
 
 - L9-ASSURANCE-001: a pin is verified by tests, not asserted.
 - L9-UNKNOWN-001: PR-CI collection is claimed only from the run logs cited above.
+
+## 2026-12-29 correction: no workflow installs `requirements-ci.txt`
+
+The Test Suite job and the phase workflows described above now run `make setup`,
+which installs `mypy==2.3.0` from `uv.lock`. `requirements-ci.txt` still carries
+the same pin, and `tests/contracts/test_mypy_pin.py` still holds all three equal.

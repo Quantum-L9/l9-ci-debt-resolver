@@ -6,6 +6,11 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- CI installs from `uv.lock`. `make setup`, the phase workflows and
+  `resolver-feedback.yml` ran a fresh `pip` resolution, so two runs of one
+  commit could test different versions. They now run `uv sync --locked`, which
+  fails when the lock is stale. `tests/contracts/test_locked_install.py` holds
+  every install step to it.
 - Each Core Analyze receipt is bound to the failed job that wrote it. Core
   writes the job's id beside the receipt (`l9.core-analyze-receipt-job/v1`), so
   a run with several failed jobs, and a nightly or canary leg that judges

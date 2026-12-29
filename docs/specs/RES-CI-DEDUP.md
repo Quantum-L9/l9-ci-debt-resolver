@@ -92,3 +92,11 @@ validate` and `make check` on every pull request, push and dispatch. The
 contract test is now `test_lint_runs_the_contract_on_every_pull_request`. Tests
 are unchanged. When Core's check is required here again, the skip returns and
 Core is the one owner.
+
+## 2026-12-29 correction: the install line reads `uv.lock`
+
+The amendment above says the seven workflows keep their install line. They no
+longer do: each one runs `make setup`, which installs from `uv.lock` with
+`uv sync --locked`, and puts `.venv/bin` on the path. The old line resolved
+again on every run and bypassed the lock. `tests/contracts/test_locked_install.py`
+holds this.

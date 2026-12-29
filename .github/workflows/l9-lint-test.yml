@@ -62,7 +62,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       # The contract phases Core's check runs where it is required, run the same way here:
-      # Repo.mk repo-setup (.venv, -e .[dev]), repo-validate (compile, import,
+      # Repo.mk repo-setup (.venv from uv.lock), repo-validate (compile, import,
       # resolver schemas, capabilities), repo-check (ruff check, ruff format
       # --check, mypy src; a failure fails).
       - name: make setup
@@ -98,16 +98,8 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install test tools
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          if [ -f requirements-ci.txt ]; then pip install -r requirements-ci.txt; fi
-          pip install -e ".[dev]"
-          command -v pytest >/dev/null 2>&1 || pip install pytest
-          python -c "import pytest_cov" 2>/dev/null || pip install pytest-cov
-          python -c "import xdist" 2>/dev/null || pip install pytest-xdist
-          python -c "import pytest_timeout" 2>/dev/null || pip install pytest-timeout
+      - name: make setup
+        run: make setup
       - name: pytest (bounded PR selection)
         env:
           TESTING: "true"

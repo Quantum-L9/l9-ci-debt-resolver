@@ -151,11 +151,16 @@ jobs:
       - name: Install resolver
         run: |
           set -euo pipefail
-          python -m pip install --quiet --upgrade pip
-          # Editable, not a wheel: the schema registry resolves
+          python -m pip install --quiet --only-binary :all: "uv==0.13.8"
+          # From the checked-out revision's own uv.lock, into the interpreter the
+          # later steps run. A lock its pyproject.toml has outgrown fails here.
+          # Editable (uv's default), not a wheel: the schema registry resolves
           # ``parents[3] / schemas / resolver`` from the source tree. A wheel
           # install puts that path under site-packages, where schemas/ is absent.
-          python -m pip install --quiet -e .resolver-src
+          UV_PROJECT_ENVIRONMENT="$(python -c 'import sys; print(sys.prefix)')"
+          export UV_PROJECT_ENVIRONMENT UV_PYTHON_DOWNLOADS=never
+          uv sync --quiet --locked --inexact --python "$(command -v python)" \
+            --project .resolver-src
 
       - name: Drain earlier undelivered feedback
         # An event the ingress did not take in an earlier run is sent again

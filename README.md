@@ -32,7 +32,8 @@ logs.
 ## Install and local gate
 
 ```bash
-python -m pip install -e '.[dev]'
+make setup                      # .venv from uv.lock; fails if the lock is stale
+. .venv/bin/activate
 ruff check .
 mypy src
 pytest
@@ -40,10 +41,10 @@ l9-debt-resolver capabilities
 ```
 
 Ruff is configured in `ruff.toml` (the single source of truth, coherent with
-the `target-version` and `line-length` in `pyproject.toml`). The mypy gate's
-type-stub packages are pinned in `requirements-ci.txt`
-(`python -m pip install -r requirements-ci.txt`), keeping the type-checking
-toolchain reproducible and separate from the runtime package.
+the `target-version` and `line-length` in `pyproject.toml`). CI installs every
+dependency at the version `uv.lock` records. After editing a dependency in
+`pyproject.toml`, run `uv lock` and commit both files. `requirements-ci.txt`
+repeats the mypy pin for the tools that read it there; no workflow installs it.
 
 There is no service to run: the resolver is a library plus a CLI
 (`l9-debt-resolver`).
