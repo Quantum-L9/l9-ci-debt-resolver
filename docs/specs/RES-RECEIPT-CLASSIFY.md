@@ -137,3 +137,29 @@ Synthetic fixtures (`tests/fixtures/core_analyze_receipt_synthetic/`, accepted b
 - That a job-level `continue-on-error` cannot make a receipt's `job_status: failure` belong to a job GitHub reports as passed.
 - Receipts of any schema but v4.
 - That a consumer has accepted the new limitation sentences. They are free-text limitations like the existing ones.
+
+## Addition 2026-12-29: each receipt goes to the job that wrote it
+
+Supersedes, for a receipt that names its job, step 2 of "How the facts travel", the sentence "More than one match … gives nothing" of step 1, and the third point of "Not claimed". Everything else above stands: the facts kept, the mapping, the precedence and the eligibility cap (ADR-RESOLVER-032) are unchanged.
+
+Core now writes `l9-core-analyze-receipt-job.json` (`l9.core-analyze-receipt-job/v1`) beside the receipt in the same artifact (l9-ci-core `docs/specs/RECEIPT-JOB-IDENTITY-AND-RUNNERS.md`, slice 1). `check_run_id` is the job's REST id, the `job_id` acquisition already holds.
+
+`acquisition/core_receipt.py` `bind_core_receipts` decides:
+
+| Receipt | Bound to |
+|---|---|
+| Its document is for this repository's run and attempt, carries this receipt's sha256, and names a failed job | that job, and no other |
+| Its document names no job, a job that is not among the failed ones, another run, or another receipt; or cannot be read | nothing, not even when the run has one failed job |
+| Two receipts name one job | nothing |
+| It has no document | the one failed job, only when the run has one failed job and one receipt, as before |
+| It does not record its own job as failed | nothing |
+
+- Two failed jobs with two receipts give two bound signals. A failed job without a receipt keeps the evidence it has today.
+- The document names the run's repository, so the receipt's own `repository` is not compared: on a nightly or canary leg it is the repository the leg tested. No repository name is recorded, as before.
+- The reduced block is byte-identical to the one the same receipt gave before. Nothing new is recorded, and no contract changes.
+- `retrieve_core_receipts` downloads every receipt artifact of the attempt, at most 100 (Core's nightly run 52499109446 has 27, 2.3 MB together). When there are several, one that names no job is left out, and one that cannot be read no longer hides the others.
+- An acquisition with several failed jobs now also reads the artifact listing, as one with a single failed job already did.
+
+Not claimed: a real run that carries the document. The tests use synthetic receipts; Core's writer was also run locally and its output bound by this code.
+
+Tests: `tests/acquisition/test_core_receipt_binding.py`. No fixture changed.

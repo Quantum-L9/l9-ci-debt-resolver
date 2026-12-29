@@ -9,7 +9,7 @@ from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 
-from .core_receipt import PROVENANCE_KEY, reduce_core_receipt
+from .core_receipt import PROVENANCE_KEY, bind_core_receipts
 from .errors import AcquisitionError, RemoteResponseError
 from .evidence_bundle import BundleProjection, project_bundles
 from .models import (
@@ -221,15 +221,15 @@ class FailedLogAcquisitionService:
             (job, _with_execution(acquired, run=run, job=job, attempt=attempt))
             for job, acquired in pairs
         ]
-        core_receipt = await self._core_receipt_facts(
+        core_receipts = await self._core_receipt_facts(
             repository=repository,
             run_id=run_id,
             attempt=attempt,
-            failed_job_count=len(jobs),
+            failed_job_ids=tuple(job.job_id for job in jobs),
         )
-        if core_receipt is not None:
+        if core_receipts:
             pairs = [
-                (job, _with_core_receipt(acquired, core_receipt))
+                (job, _with_core_receipt(acquired, core_receipts.get(job.job_id)))
                 for job, acquired in pairs
             ]
         acquired: list[AcquiredLog] = [item for _, item in pairs]
@@ -294,22 +294,19 @@ class FailedLogAcquisitionService:
         repository: str,
         run_id: str,
         attempt: int,
-        failed_job_count: int,
-    ) -> dict[str, Any] | None:
-        """Core's Analyze receipt for the one failed job, reduced, or `None`.
+        failed_job_ids: tuple[str, ...],
+    ) -> dict[str, dict[str, Any]]:
+        """Core's Analyze receipts, reduced, by the failed job that wrote each.
 
-        The receipt names its run and attempt but no REST job id, so it can be
-        bound to a failed job only when the binding is forced: the attempt has
-        exactly one failed job, exactly one receipt that is valid for this
-        repository, run and attempt, and that receipt records its own job as
-        failed. Anything else binds nothing and acquisition is unchanged
-        (RES-RECEIPT-CLASSIFY). A provider that offers no receipts is the same.
+        `bind_core_receipts` owns the rule: each receipt goes to the failed job
+        it names, and one that names none is bound only when the run has one
+        failed job and one receipt. Anything else binds nothing and acquisition
+        is unchanged (RES-RECEIPT-CLASSIFY). A provider that offers no receipts
+        is the same.
         """
-        if failed_job_count != 1:
-            return None
         retrieve = getattr(self._provider, "retrieve_core_receipts", None)
         if retrieve is None:
-            return None
+            return {}
         try:
             receipts = await retrieve(
                 repository=repository,
@@ -317,30 +314,22 @@ class FailedLogAcquisitionService:
                 run_attempt=attempt,
             )
         except AcquisitionError:
-            return None
-        reduced = [
-            facts
-            for facts in (
-                reduce_core_receipt(
-                    receipt,
-                    repository=repository,
-                    run_id=run_id,
-                    run_attempt=attempt,
-                )
-                for receipt in receipts
-            )
-            if facts is not None
-        ]
-        if len(receipts) != 1 or len(reduced) != 1:
-            return None
-        facts = reduced[0]
-        return facts if facts["job_status"] == "failure" else None
+            return {}
+        return bind_core_receipts(
+            receipts,
+            repository=repository,
+            run_id=run_id,
+            run_attempt=attempt,
+            failed_job_ids=failed_job_ids,
+        )
 
 
 def _with_core_receipt(
     acquired: AcquiredLog,
-    facts: dict[str, Any],
+    facts: dict[str, Any] | None,
 ) -> AcquiredLog:
+    if facts is None:
+        return acquired
     provenance = {
         **acquired.evidence.artifact_provenance,
         PROVENANCE_KEY: facts,

@@ -31,6 +31,15 @@ an open object of ``l9.ci-run-evidence/v1``, so no contract changes.
 
 A receipt that cannot be read, or whose identity does not match the acquired
 run and attempt, yields ``None``: it contributes nothing and is never guessed.
+
+Which job wrote it
+------------------
+Beside the receipt, Core writes ``l9-core-analyze-receipt-job.json``
+(``l9.core-analyze-receipt-job/v1``): the run's repository, run and attempt,
+the ``check_run_id`` of the job, which is the job's REST id, and the receipt's
+sha256. ``bind_core_receipts`` binds each receipt to the failed job it names.
+A receipt written before Core named the job has no such member; it is bound
+only when the run leaves no choice: one failed job and one receipt.
 """
 
 from __future__ import annotations
@@ -39,11 +48,14 @@ import hashlib
 import io
 import json
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 RECEIPT_SCHEMA = "l9.core-analyze-receipt/v4"
 RECEIPT_MEMBER = "l9-core-analyze-receipt.json"
+JOB_SCHEMA = "l9.core-analyze-receipt-job/v1"
+JOB_MEMBER = "l9-core-analyze-receipt-job.json"
 PROVENANCE_KEY = "core_receipt"
 FACTS_VERSION = 1
 
@@ -70,32 +82,128 @@ MAX_RECEIPT_BYTES = 4 * 1024 * 1024
 MAX_PHASES = 32
 
 
+@dataclass(frozen=True)
+class CoreReceipt:
+    """One downloaded receipt artifact: the receipt and, when Core wrote one,
+    the document naming the job that wrote it. Both are raw bytes, unread."""
+
+    receipt: bytes
+    job: bytes | None = None
+
+
 def artifact_prefix(*, run_id: str, run_attempt: int) -> str:
     """The name every receipt artifact of one run attempt begins with."""
     return f"l9-core-analyze-receipt-{run_id}-{run_attempt}-"
 
 
-def receipt_from_archive(archive: bytes) -> bytes | None:
-    """The receipt member of a downloaded artifact, or ``None``."""
+def receipt_from_archive(archive: bytes) -> CoreReceipt | None:
+    """The receipt of a downloaded artifact, or ``None``.
+
+    An archive with a job document this cannot read, or more than one, gives
+    an empty one: the receipt names a job, but not one anything can bind to.
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            members = [
-                info
-                for info in bundle.infolist()
-                if info.filename.rsplit("/", 1)[-1] == RECEIPT_MEMBER
-                and not info.is_dir()
-            ]
+            members = _members(bundle, RECEIPT_MEMBER)
             if len(members) != 1 or members[0].file_size > MAX_RECEIPT_BYTES:
                 return None
-            return bundle.read(members[0])
+            receipt = bundle.read(members[0])
+            jobs = _members(bundle, JOB_MEMBER)
+            if not jobs:
+                return CoreReceipt(receipt)
+            if len(jobs) != 1 or jobs[0].file_size > MAX_RECEIPT_BYTES:
+                return CoreReceipt(receipt, b"")
+            return CoreReceipt(receipt, bundle.read(jobs[0]))
     except (zipfile.BadZipFile, OSError, RuntimeError, ValueError):
         return None
+
+
+def _members(bundle: zipfile.ZipFile, name: str) -> list[zipfile.ZipInfo]:
+    return [
+        info
+        for info in bundle.infolist()
+        if info.filename.rsplit("/", 1)[-1] == name and not info.is_dir()
+    ]
+
+
+def bind_core_receipts(
+    receipts: Sequence[CoreReceipt],
+    *,
+    repository: str,
+    run_id: str,
+    run_attempt: int,
+    failed_job_ids: Iterable[str],
+) -> dict[str, dict[str, Any]]:
+    """The reduced facts of each receipt, by the failed job that wrote it.
+
+    A receipt with a job document is bound to exactly the job it names. One
+    that names no job, another run, or a job that is not among the failed ones
+    contributes nothing, and neither do two receipts that name the same job.
+    A receipt without the document is bound only when it is the one receipt of
+    a run with one failed job. A receipt that does not record its own job as
+    failed is never bound.
+    """
+    failed = set(failed_job_ids)
+    bound: dict[str, dict[str, Any] | None] = {}
+    for item in receipts:
+        if item.job is None:
+            if len(receipts) != 1 or len(failed) != 1:
+                continue
+            (job_id,) = failed
+            receipt_repository: str | None = repository
+        else:
+            named = _named_job(
+                item, repository=repository, run_id=run_id, run_attempt=run_attempt
+            )
+            if named is None or named not in failed:
+                continue
+            job_id = named
+            # The document names the run. The receipt names the repository the
+            # job tested, which on a nightly or canary leg is another one.
+            receipt_repository = None
+        if job_id in bound:
+            bound[job_id] = None
+            continue
+        facts = reduce_core_receipt(
+            item.receipt,
+            repository=receipt_repository,
+            run_id=run_id,
+            run_attempt=run_attempt,
+        )
+        bound[job_id] = (
+            facts if facts is not None and facts["job_status"] == "failure" else None
+        )
+    return {job_id: facts for job_id, facts in bound.items() if facts is not None}
+
+
+def _named_job(
+    item: CoreReceipt, *, repository: str, run_id: str, run_attempt: int
+) -> str | None:
+    """The REST id of the job the document names, or ``None``."""
+    try:
+        document = json.loads(item.job or b"")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(document, Mapping) or document.get("schema") != JOB_SCHEMA:
+        return None
+    job_id = document.get("check_run_id")
+    if (
+        document.get("run_repository") != repository
+        or not _is_integer(document.get("run_id"))
+        or str(document["run_id"]) != run_id
+        or not _is_integer(document.get("run_attempt"))
+        or document["run_attempt"] != run_attempt
+        or document.get("receipt_sha256") != hashlib.sha256(item.receipt).hexdigest()
+        or not _is_integer(job_id)
+    ):
+        return None
+    return str(job_id)
 
 
 def reduce_core_receipt(
     receipt_bytes: bytes,
     *,
-    repository: str,
+    repository: str | None,
     run_id: str,
     run_attempt: int,
 ) -> dict[str, Any] | None:
@@ -103,6 +211,8 @@ def reduce_core_receipt(
 
     ``None`` for anything that is not a v4 receipt of exactly this repository,
     run and attempt, or whose ``verdict`` or ``phases`` cannot be read.
+    ``repository`` is ``None`` only when the receipt's job document already
+    names the run's repository (``bind_core_receipts``).
     """
     if len(receipt_bytes) > MAX_RECEIPT_BYTES:
         return None
@@ -114,7 +224,7 @@ def reduce_core_receipt(
         return None
     if receipt.get("schema") != RECEIPT_SCHEMA:
         return None
-    if receipt.get("repository") != repository:
+    if repository is not None and receipt.get("repository") != repository:
         return None
     if not _is_integer(receipt.get("run_id")) or str(receipt["run_id"]) != run_id:
         return None
