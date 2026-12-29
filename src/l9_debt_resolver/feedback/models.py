@@ -37,6 +37,10 @@ class FeedbackEvent:
     #: The repository the failed job evaluated, when the evidence names it.
     #: ``repository_pseudonym`` is the one whose run failed (FW-D7).
     subject_pseudonym: str | None = None
+    #: Where the failure was seen: one of ``observed_stage.OBSERVED_STAGES``,
+    #: derived from the failed run's own event. ``None`` is not stated
+    #: (RES-OBSERVED-STAGE).
+    observed_stage: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +62,11 @@ class FeedbackEvent:
                 {}
                 if self.subject_pseudonym is None
                 else {"subject_pseudonym": self.subject_pseudonym}
+            ),
+            **(
+                {}
+                if self.observed_stage is None
+                else {"observed_stage": self.observed_stage}
             ),
         }
 

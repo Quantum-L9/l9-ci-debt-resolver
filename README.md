@@ -356,6 +356,10 @@ uses all three to send again what earlier runs could not deliver.
 A caller can run `resolver-feedback.yml` with `publish: false` to build the
 events and send nothing (`docs/specs/RES-BUILD-ONLY.md`, 2026-12-29).
 
+An event can state where the failure was seen, as the optional
+`observed_stage`. It is off by default and opt-in per run
+(`docs/specs/RES-OBSERVED-STAGE.md`, 2026-12-29).
+
 The receipts are printed as a JSON list. The exit code is 0 when every record
 the drain tried was delivered (or nothing was owed) and 2 when any was not, as
 for `publish-feedback`. The receipt of a record the endpoint refused for good

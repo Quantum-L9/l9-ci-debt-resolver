@@ -154,12 +154,17 @@ class AcquisitionReport:
     started_at: str
     completed_at: str
     limitations: tuple[str, ...]
+    #: The `event` of the run document this acquisition read. The feedback
+    #: event's `observed_stage` is derived from it (RES-OBSERVED-STAGE).
+    #: `None` where the report was not built from a run document.
+    run_event: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         complete_count = sum(
             item.log_completeness == "complete" for item in self.evidence
         )
         return {
+            **({} if self.run_event is None else {"run_event": self.run_event}),
             "schema_version": "l9.acquisition-report/v1",
             "acquisition_id": self.acquisition_id,
             "provider": self.provider,

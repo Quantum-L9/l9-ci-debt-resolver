@@ -40,4 +40,7 @@ def load_feedback_event(
         correlation=dict(value["correlation"]),
         provenance=dict(value["provenance"]),
         limitations=tuple(value["limitations"]),
+        # Carried, never dropped: an event built with the stage is delivered
+        # with it or refused by the emission policy (RES-OBSERVED-STAGE).
+        observed_stage=value.get("observed_stage"),
     )

@@ -258,6 +258,10 @@ def _parse_record(
     if not isinstance(value, dict):
         raise ValueError("outbox record must be an object")
     event_value = value["event"]
+    observed_stage = event_value.get("observed_stage")
+    if "observed_stage" in event_value and not isinstance(observed_stage, str):
+        # Refused, not dropped: a record never says less than it was stored with.
+        raise ValueError("outbox record observed_stage must be a string")
     event = FeedbackEvent(
         event_id=event_value["event_id"],
         idempotency_key=(event_value["idempotency_key"]),
@@ -272,6 +276,7 @@ def _parse_record(
         correlation=dict(event_value["correlation"]),
         provenance=dict(event_value["provenance"]),
         limitations=tuple(event_value["limitations"]),
+        observed_stage=observed_stage,
     )
     receipt_value = value.get("receipt")
     receipt = (
