@@ -12,7 +12,12 @@ from l9_debt_resolver.acquisition.completeness import (
 from l9_debt_resolver.acquisition.config import (
     AcquisitionConfig,
 )
+from l9_debt_resolver.acquisition.core_receipt import (
+    artifact_prefix,
+    receipt_from_archive,
+)
 from l9_debt_resolver.acquisition.errors import (
+    AcquisitionError,
     JobLimitError,
     PaginationLimitError,
     RemoteResponseError,
@@ -206,6 +211,73 @@ class GitHubActionsProvider:
             )
         )
 
+    async def retrieve_core_receipts(
+        self,
+        *,
+        repository: str,
+        run_id: str,
+        run_attempt: int,
+    ) -> tuple[bytes, ...]:
+        """The Core Analyze receipts this run attempt uploaded, as raw bytes.
+
+        Core's required check uploads one artifact per job and attempt, named
+        `l9-core-analyze-receipt-<run_id>-<run_attempt>-<matrix_id>`
+        (l9-ci-core `org-ci.yml`). A run of any other workflow has none.
+
+        The receipt is supporting evidence, never a precondition: a listing or
+        download that fails, an expired artifact or an archive without the
+        receipt member yields nothing, and acquisition goes on as before. More
+        than one receipt cannot be bound to one failed job, so only a single
+        match is downloaded.
+        """
+        owner, name = _repository_parts(repository)
+        _require_attempt(run_attempt)
+        prefix = artifact_prefix(run_id=run_id, run_attempt=run_attempt)
+        base = f"/repos/{quote(owner)}/{quote(name)}/actions"
+        matching: list[dict[str, Any]] = []
+        try:
+            for page in range(1, self._config.limits.maximum_pages + 1):
+                document, _ = await self._transport.get_json(
+                    f"{base}/runs/{quote(run_id)}/artifacts"
+                    f"?per_page={self._config.limits.page_size}&page={page}"
+                )
+                listed = document.get("artifacts")
+                if not isinstance(listed, list):
+                    return ()
+                matching.extend(
+                    item
+                    for item in listed
+                    if isinstance(item, dict)
+                    and isinstance(item.get("name"), str)
+                    and item["name"].startswith(prefix)
+                )
+                if len(listed) < self._config.limits.page_size:
+                    break
+            else:
+                return ()
+            if len(matching) != 1:
+                return ()
+            artifact = matching[0]
+            artifact_id = artifact.get("id")
+            size = artifact.get("size_in_bytes")
+            if (
+                artifact.get("expired") is True
+                or isinstance(artifact_id, bool)
+                or not isinstance(artifact_id, int)
+                or (isinstance(size, int) and size > _MAXIMUM_RECEIPT_ARTIFACT_BYTES)
+            ):
+                return ()
+            response = await self._transport.get_bytes(
+                f"{base}/artifacts/{artifact_id}/zip",
+                accept="application/vnd.github+json",
+            )
+        except AcquisitionError:
+            return ()
+        if len(response.body) > _MAXIMUM_RECEIPT_ARTIFACT_BYTES:
+            return ()
+        receipt = receipt_from_archive(response.body)
+        return () if receipt is None else (receipt,)
+
     async def retrieve_failed_log(
         self,
         *,
@@ -331,6 +403,11 @@ class GitHubActionsProvider:
             provenance=provenance,
             redacted_text=redaction.text,
         )
+
+
+#: The receipt artifact also carries the phase reports (pytest sessions, the
+#: expected-test set). Anything far larger is not downloaded.
+_MAXIMUM_RECEIPT_ARTIFACT_BYTES = 64 * 1024 * 1024
 
 
 def _require_attempt(run_attempt: int) -> None:

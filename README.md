@@ -175,6 +175,15 @@ classification trace
 automatic | approval_required | unsupported
 ```
 
+### Classification signals
+
+A category needs an explicit signal: a tool signature in the failed log, Core's
+Analyze receipt for the failed job (`l9.core-analyze-receipt/v4`, source
+`core_receipt`), or the one credential-gate rule. The receipt decides the
+candidate categories and the log settles an ambiguous phase. A receipt alone
+classifies and authorizes no remediation. Mapping and evidence:
+`docs/specs/RES-RECEIPT-CLASSIFY.md`, ADR-RESOLVER-032.
+
 ### SDK authority boundary
 
 The resolver does not manufacture SDK snapshot, entity, contract, finding,

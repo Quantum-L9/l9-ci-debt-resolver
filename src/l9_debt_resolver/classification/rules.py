@@ -191,6 +191,61 @@ RULES = (
         ),
     ),
 )
+
+
+@dataclass(frozen=True)
+class PreconditionRule:
+    """A job that stopped at a gate before doing its work (RES-RECEIPT-CLASSIFY).
+
+    One rule, not a phrase list. It fires only when the failed log carries no
+    tool signature at all (no rule of `RULES` matches: the job ran nothing that
+    could fail on the change) and one of two anchors names the gate:
+
+    * `step`: the failed step GitHub reports is itself named as a credential
+      gate (a credential noun and a gate word);
+    * `annotation`: a GitHub Actions error annotation line (`##[error]` or
+      `::error`) says a credential is absent.
+
+    Ordinary output cannot match: text outside an error annotation is never
+    read, and a log in which any tool reported a failure is excluded whole.
+    """
+
+    name: str
+    category: str
+    weight: float
+    step: re.Pattern[str]
+    annotation: re.Pattern[str]
+
+
+_CREDENTIAL_NOUN = (
+    r"(?:\b(?:credentials?|tokens?|secrets?)\b"
+    r"|\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_(?:TOKEN|SECRET|KEY|PAT)\b)"
+)
+_ABSENT = (
+    r"(?:\b(?:is|are|was|were)?[ \t]*not[ \t]+"
+    r"(?:set|present|available|configured|provided|defined)\b"
+    r"|\b(?:absent|missing|unset|empty|unavailable)\b)"
+)
+
+#: A required credential or token was absent before the job did its work. It
+#: says nothing about the change, so it is `infrastructure`.
+CREDENTIAL_PRECONDITION = PreconditionRule(
+    name="credential_precondition",
+    category="infrastructure",
+    weight=0.70,
+    step=re.compile(
+        rf"(?i)^(?=.*{_CREDENTIAL_NOUN})"
+        r"(?=.*\b(?:requires?|required|present|absent|missing|available|"
+        r"unavailable)\b)"
+    ),
+    annotation=re.compile(
+        r"(?im)^(?:\S+Z[ \t]+)?(?:##\[error\]|::error(?:[ \t][^\n:]*)?::)"
+        rf"(?:[^\n]*?{_CREDENTIAL_NOUN}[^\n]*?{_ABSENT}"
+        r"|[^\n]*?\b(?:missing|absent|no|without)[ \t]+(?:[\w-]+[ \t]+){0,3}"
+        rf"{_CREDENTIAL_NOUN})"
+    ),
+)
+
 COMMAND_RULES = (
     (
         re.compile(r"(?i)\bpytest\b"),

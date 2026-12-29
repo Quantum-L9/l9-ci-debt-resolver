@@ -119,6 +119,9 @@ def _two_attempts() -> RoutedTransport:
             f"{BASE}/jobs?all": {
                 "jobs": _jobs(1, 11, 12)["jobs"] + _jobs(2, 21)["jobs"]
             },
+            # RES-RECEIPT-CLASSIFY: an attempt with one failed job is asked for
+            # Core's Analyze receipt. This run uploaded none.
+            f"{BASE}/artifacts": {"artifacts": []},
         }
     )
 
