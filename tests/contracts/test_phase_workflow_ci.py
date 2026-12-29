@@ -60,11 +60,6 @@ TEST_EVENTS = (
     "(github.event_name == 'pull_request' && github.base_ref != "
     "github.event.repository.default_branch)"
 )
-CORE_ABSENT = (
-    "github.event_name == 'push' || github.event_name == 'workflow_dispatch' || "
-    "(github.event_name == 'pull_request' && github.base_ref != "
-    "github.event.repository.default_branch)"
-)
 LOCAL_TESTS = (
     "github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' "
     "&& github.base_ref != github.event.repository.default_branch)"
@@ -290,10 +285,17 @@ def test_the_coverage_floor_has_one_owner() -> None:
         assert "--cov" not in (WORKFLOWS / name).read_text(encoding="utf-8"), name
 
 
-def test_lint_and_test_runs_the_contract_only_where_core_does_not() -> None:
+def test_lint_runs_the_contract_on_every_pull_request() -> None:
+    """Core's check is not required here, so no event may skip lint and types.
+
+    Organization ruleset 21895545 has required no workflow since 2026-12-21. A
+    condition that skips this job on a pull request into main leaves that pull
+    request with no lint or type check at all.
+    """
     workflow: dict[Any, Any] = yaml.safe_load(LINT_TEST.read_text(encoding="utf-8"))
     lint = workflow["jobs"]["lint"]
-    assert lint["if"] == CORE_ABSENT
+    assert "if" not in lint
+    assert "pull_request" in workflow[True]
     runs = [str(step.get("run", "")).strip() for step in lint["steps"]]
     assert runs[-3:] == ["make setup", "make validate", "make check"]
     assert workflow["jobs"]["test"]["if"] == LOCAL_TESTS

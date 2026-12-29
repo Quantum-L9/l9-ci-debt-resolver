@@ -1,13 +1,17 @@
 # L9 Lint and Test. This repository owns this file; the l9-ci-core template it
 # was first copied from (docs/templates/l9-lint-test.yml) is retired.
 #
-# One owner per obligation per event (l9-ci-core CI-SELECTIVE-REUSE-01 L6,
-# 2026-12-21). On a pull request into main, Core's required check runs this
-# repository's `make setup`, `make validate` and `make check`, so neither job
-# runs there. Lint and Type Check runs those same three phases where Core does
-# not: push, dispatch, and a pull request into another base. Tests run nightly
-# (TEST-NIGHTLY: Core's nightly-full-suite.yml runs `make test`, the full suite
-# with its coverage floor) and on dispatch or a pull request into another base.
+# Lint and Type Check runs `make setup`, `make validate` and `make check` on
+# every pull request, push and dispatch. From 2026-12-21 (l9-ci-core
+# CI-SELECTIVE-REUSE-01 L6) it skipped pull requests into main, because Core's
+# required check ran the same three phases there. That check has not been
+# required on this repository since 2026-12-21 (organization ruleset 21895545
+# requires no workflow; live read of rules/branches/main on 2026-12-29), so a
+# pull request into main merged with no lint or type check. The job runs there
+# again until Core's check is required here; then it goes back to Core, the one
+# owner. Tests are unchanged: nightly (TEST-NIGHTLY: Core's
+# nightly-full-suite.yml runs `make test`, the full suite with its coverage
+# floor) and on dispatch or a pull request into another base.
 name: L9 Lint and Test
 
 on:
@@ -35,8 +39,6 @@ concurrency:
 jobs:
   lint:
     name: Lint and Type Check
-    if: >-
-      github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -59,7 +61,7 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      # The contract phases Core's required check runs, run the same way here:
+      # The contract phases Core's check runs where it is required, run the same way here:
       # Repo.mk repo-setup (.venv, -e .[dev]), repo-validate (compile, import,
       # resolver schemas, capabilities), repo-check (ruff check, ruff format
       # --check, mypy src; a failure fails).
