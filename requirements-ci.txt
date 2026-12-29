@@ -1,3 +1,6 @@
+# Since 2026-12-29 no workflow installs this file: CI takes mypy and the stubs it
+# needs from uv.lock (`make setup`). The pin stays for the tools that read it here.
+#
 # CI type-checking toolchain — kept separate from the runtime package so the
 # `mypy src` gate is reproducible and decoupled from the library's optional
 # [dev] extra (CI and core code are separate concerns).
