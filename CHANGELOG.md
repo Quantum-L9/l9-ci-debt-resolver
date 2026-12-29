@@ -6,6 +6,13 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- Each Core Analyze receipt is bound to the failed job that wrote it. Core
+  writes the job's id beside the receipt (`l9.core-analyze-receipt-job/v1`), so
+  a run with several failed jobs, and a nightly or canary leg that judges
+  another repository, now get their receipt signals. A receipt that names no
+  job, or a job that did not fail, adds nothing. A receipt without the id is
+  read exactly as before (`docs/specs/RES-RECEIPT-CLASSIFY.md`, addition of
+  2026-12-29).
 - Classification reads Core's Analyze receipt. When a failed run of Core's
   check has exactly one failed job and one valid `l9.core-analyze-receipt/v4`
   for that run and attempt, `acquire-github-run` downloads it and records its
