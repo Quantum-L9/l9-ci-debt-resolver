@@ -6,6 +6,13 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- `resolver-feedback.yml` takes `publish` (boolean, default `true`). With
+  `publish: false` it builds the events and sends nothing: no drain, no
+  publish, no outbox. A reduced record of what was built is kept as the
+  artifact `resolver-feedback-built-<slug>-<run id>-<attempt>-<caller run id>-<caller attempt>`.
+  The optional secret `L9_ACQUIRE_TOKEN` reads a failed run in another
+  repository than the caller. Existing callers are unaffected
+  (`docs/specs/RES-BUILD-ONLY.md`, 2026-12-29).
 - `make check` passes again with rpds-py 2026.12.2: mypy no longer reads its
   stub, which uses Python 3.12 syntax (#136).
 
