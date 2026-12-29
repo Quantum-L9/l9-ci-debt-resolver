@@ -51,6 +51,11 @@
         "null"
       ]
     },
+    "run_event": {
+      "description": "Optional. The `event` of the run document acquisition read (pull_request, schedule, ...), as GitHub reports it. Absent in a report written before 2026-12-29.",
+      "type": "string",
+      "minLength": 1
+    },
     "failed_job_count": {
       "type": "integer",
       "minimum": 0

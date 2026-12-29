@@ -175,6 +175,15 @@ classification trace
 automatic | approval_required | unsupported
 ```
 
+### Classification signals
+
+A category needs an explicit signal: a tool signature in the failed log, Core's
+Analyze receipt for the failed job (`l9.core-analyze-receipt/v4`, source
+`core_receipt`), or the one credential-gate rule. The receipt decides the
+candidate categories and the log settles an ambiguous phase. Neither the
+receipt nor the credential rule raises remediation eligibility. Mapping and evidence:
+`docs/specs/RES-RECEIPT-CLASSIFY.md`, ADR-RESOLVER-032.
+
 ### SDK authority boundary
 
 The resolver does not manufacture SDK snapshot, entity, contract, finding,
@@ -352,6 +361,13 @@ good is never sent again), `--absorb DIRECTORY` first takes the undelivered
 records of another outbox directory, and `--stop-when-unavailable` ends the
 drain at the first record that runs out of attempts. `resolver-feedback.yml`
 uses all three to send again what earlier runs could not deliver.
+
+A caller can run `resolver-feedback.yml` with `publish: false` to build the
+events and send nothing (`docs/specs/RES-BUILD-ONLY.md`, 2026-12-29).
+
+An event can state where the failure was seen, as the optional
+`observed_stage`. It is off by default and opt-in per run
+(`docs/specs/RES-OBSERVED-STAGE.md`, 2026-12-29).
 
 The receipts are printed as a JSON list. The exit code is 0 when every record
 the drain tried was delivered (or nothing was owed) and 2 when any was not, as

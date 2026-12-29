@@ -2,16 +2,21 @@
 
 The producer schema ``l9://resolver/intelligence-feedback-event/v1`` accepts an
 optional ``failure.mechanism`` object, an optional
-``correlation.canonical_rule_ids`` list and an optional ``subject_pseudonym``,
+``correlation.canonical_rule_ids`` list, an optional ``subject_pseudonym`` and
+an optional ``observed_stage`` (RES-OBSERVED-STAGE, the one addition a caller
+can opt in to from the CLI),
 and the classification category enums accept ``code_scanning_ratchet``. The CLI
 accepts the absence reason
 ``subject_unbound``, which reaches the event as the free-text limitation
 ``no SDK evidence: subject_unbound``. Accepting a shape is not the same as
-sending it. All five stay off the wire (built event, outbox record, delivery) until
+sending it. All six stay off the wire (built event, outbox record, delivery) until
 Intelligence has qualified the old and new representation, deployed a
 compatible consumer and proved ingress compatibility. The switch that turns
 them on is an explicit constructor argument, never an environment variable, so
 enabling it is a reviewed code change bound to that confirmation.
+``observed_stage`` differs in one way: its switch is also set by an explicit
+CLI option, off by default, so a caller can opt in per run once the deployed
+ingress accepts the property.
 
 The gate refuses rather than strips: dropping the field, rewriting the
 category or swapping the reason would silently change what the event says
@@ -29,6 +34,7 @@ from .errors import FeedbackEmissionError
 MECHANISM_FIELD = "mechanism"
 CANONICAL_RULE_IDS_FIELD = "canonical_rule_ids"
 SUBJECT_PSEUDONYM_FIELD = "subject_pseudonym"
+OBSERVED_STAGE_FIELD = "observed_stage"
 CODE_SCANNING_RATCHET = "code_scanning_ratchet"
 SUBJECT_UNBOUND = "subject_unbound"
 SUBJECT_UNBOUND_LIMITATION = f"no SDK evidence: {SUBJECT_UNBOUND}"
@@ -37,6 +43,12 @@ SUBJECT_UNBOUND_LIMITATION = f"no SDK evidence: {SUBJECT_UNBOUND}"
 #: gate-mechanism names: none can name or encode a repository, run, job, attempt,
 #: SHA or path. A new class is added here, by review, never taken from input.
 MECHANISM_CLASSES = frozenset({CODE_SCANNING_RATCHET})
+#: The only ``observed_stage`` values (RES-OBSERVED-STAGE), the enum of the
+#: event schema. A stage is derived from the failed run's own event
+#: (``observed_stage.RUN_EVENT_STAGES``), never taken from a caller.
+OBSERVED_STAGES = frozenset(
+    {"pull_request", "merge_group", "push", "schedule", "manual"}
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +69,13 @@ class FeedbackEmissionPolicy:
     #: consumer that does not read it files the failure under the run's own
     #: repository, for good: it keeps no payload to correct that from.
     subject_pseudonym: bool = False
+    #: ``observed_stage``: where the failure was seen (RES-OBSERVED-STAGE). The
+    #: deployed ingress validates strictly and quarantines an event that
+    #: carries a property it does not know. Unlike the switches above, this one
+    #: is also reachable from the CLI, by explicit option only
+    #: (``build-feedback-event --observed-stage-from-acquisition``,
+    #: ``publish-feedback`` / ``drain-feedback --allow-observed-stage``).
+    observed_stage: bool = False
 
 
 DEFAULT_EMISSION_POLICY = FeedbackEmissionPolicy()
@@ -93,6 +112,17 @@ def enforce_emission_policy(
             "subject_pseudonym emission is disabled: the feedback consumer has "
             "not confirmed it reads the field"
         )
+    if OBSERVED_STAGE_FIELD in document:
+        if not policy.observed_stage:
+            raise FeedbackEmissionError(
+                "observed_stage emission is disabled: it leaves only on explicit "
+                "opt-in, once the deployed feedback ingress accepts the field"
+            )
+        if document[OBSERVED_STAGE_FIELD] not in OBSERVED_STAGES:
+            raise FeedbackEmissionError(
+                "observed_stage is not a known stage: expected one of "
+                f"{sorted(OBSERVED_STAGES)}"
+            )
     correlation = document.get("correlation")
     if (
         isinstance(correlation, Mapping)

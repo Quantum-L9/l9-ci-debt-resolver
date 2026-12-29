@@ -12,7 +12,13 @@ from l9_debt_resolver.acquisition.completeness import (
 from l9_debt_resolver.acquisition.config import (
     AcquisitionConfig,
 )
+from l9_debt_resolver.acquisition.core_receipt import (
+    CoreReceipt,
+    artifact_prefix,
+    receipt_from_archive,
+)
 from l9_debt_resolver.acquisition.errors import (
+    AcquisitionError,
     JobLimitError,
     PaginationLimitError,
     RemoteResponseError,
@@ -206,6 +212,84 @@ class GitHubActionsProvider:
             )
         )
 
+    async def retrieve_core_receipts(
+        self,
+        *,
+        repository: str,
+        run_id: str,
+        run_attempt: int,
+    ) -> tuple[CoreReceipt, ...]:
+        """The Core Analyze receipts this run attempt uploaded, unread.
+
+        Core's required check uploads one artifact per job and attempt, named
+        `l9-core-analyze-receipt-<run_id>-<run_attempt>-<matrix_id>`
+        (l9-ci-core `org-ci.yml`). A run of any other workflow has none.
+
+        The receipt is supporting evidence, never a precondition: a listing
+        that fails yields nothing, an artifact that has expired, cannot be
+        downloaded or holds no receipt is left out, and acquisition goes on as
+        before. When the attempt uploaded several, only those that name the job
+        that wrote them are returned: nothing binds the others to a job.
+        """
+        owner, name = _repository_parts(repository)
+        _require_attempt(run_attempt)
+        prefix = artifact_prefix(run_id=run_id, run_attempt=run_attempt)
+        base = f"/repos/{quote(owner)}/{quote(name)}/actions"
+        matching: list[dict[str, Any]] = []
+        try:
+            for page in range(1, self._config.limits.maximum_pages + 1):
+                document, _ = await self._transport.get_json(
+                    f"{base}/runs/{quote(run_id)}/artifacts"
+                    f"?per_page={self._config.limits.page_size}&page={page}"
+                )
+                listed = document.get("artifacts")
+                if not isinstance(listed, list):
+                    return ()
+                matching.extend(
+                    item
+                    for item in listed
+                    if isinstance(item, dict)
+                    and isinstance(item.get("name"), str)
+                    and item["name"].startswith(prefix)
+                )
+                if len(listed) < self._config.limits.page_size:
+                    break
+            else:
+                return ()
+        except AcquisitionError:
+            return ()
+        if len(matching) > _MAXIMUM_RECEIPT_ARTIFACTS:
+            return ()
+        receipts: list[CoreReceipt] = []
+        for artifact in matching:
+            receipt = await self._core_receipt(base, artifact)
+            if receipt is not None and (len(matching) == 1 or receipt.job is not None):
+                receipts.append(receipt)
+        return tuple(receipts)
+
+    async def _core_receipt(
+        self, base: str, artifact: dict[str, Any]
+    ) -> CoreReceipt | None:
+        artifact_id = artifact.get("id")
+        size = artifact.get("size_in_bytes")
+        if (
+            artifact.get("expired") is True
+            or isinstance(artifact_id, bool)
+            or not isinstance(artifact_id, int)
+            or (isinstance(size, int) and size > _MAXIMUM_RECEIPT_ARTIFACT_BYTES)
+        ):
+            return None
+        try:
+            response = await self._transport.get_bytes(
+                f"{base}/artifacts/{artifact_id}/zip",
+                accept="application/vnd.github+json",
+            )
+        except AcquisitionError:
+            return None
+        if len(response.body) > _MAXIMUM_RECEIPT_ARTIFACT_BYTES:
+            return None
+        return receipt_from_archive(response.body)
+
     async def retrieve_failed_log(
         self,
         *,
@@ -331,6 +415,14 @@ class GitHubActionsProvider:
             provenance=provenance,
             redacted_text=redaction.text,
         )
+
+
+#: The receipt artifact also carries the phase reports (pytest sessions, the
+#: expected-test set). Anything far larger is not downloaded.
+_MAXIMUM_RECEIPT_ARTIFACT_BYTES = 64 * 1024 * 1024
+#: One receipt per job of the attempt. Core's nightly, its widest run, wrote 27
+#: (run 52499109446, 2.3 MB together); a run with far more is not read.
+_MAXIMUM_RECEIPT_ARTIFACTS = 100
 
 
 def _require_attempt(run_attempt: int) -> None:

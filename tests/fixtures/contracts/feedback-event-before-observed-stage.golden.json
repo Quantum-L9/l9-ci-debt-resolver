@@ -1,0 +1,54 @@
+{
+  "correlation": {
+    "capability_profile": [],
+    "contract_ids": [],
+    "entity_count": 0,
+    "finding_ids": [],
+    "language_families": [],
+    "related_test_count": 0
+  },
+  "event_id": "feedback_event_a1f50c8a405348c52d33af785cdddb01a0d4b31ae1e91e7fd1bdb0656cf4e19f",
+  "event_type": "new_failure",
+  "failure": {
+    "attempt_number": 1,
+    "category": "lint_failure",
+    "confidence_bucket": "low",
+    "fingerprint": "failure_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "observed_fingerprint_changed": false,
+    "repeated": false
+  },
+  "idempotency_key": "feedback_idempotency_a1f50c8a405348c52d33af785cdddb01a0d4b31ae1e91e7fd1bdb0656cf4e19f",
+  "limitations": [
+    "no resolution was attempted: this event reports an observed and classified failure only, so remediation, rerun and validation fields carry no outcome"
+  ],
+  "occurred_at": "2026-12-29T00:00:00Z",
+  "provenance": {
+    "attempt_id_hash": "0ec029f4356267e4a7b19073d13aa684d42eedc2c66a2fee54879f7e38c4145a",
+    "classification_id_hash": "199e55a8f0f678cdf4950a5fd8b7962550097ebdb8c780db8d1960faf47135dc",
+    "evidence_id_hashes": [
+      "055251760b3ed89fb54b482c5e515b32a0b5c79b8475cd2ee6de279d633f843a"
+    ],
+    "remediation_plan_id_hash": null,
+    "rerun_id_hash": null,
+    "snapshot_id_hash": "34ded51231013e6b411bdd45f6f1bb8a7500f7593108a579f3193edfb3732d7a"
+  },
+  "provider": "github_actions",
+  "repository_pseudonym": "repository_e8422368d6883cb4a3e36e05425b1b3410a9332c820104e56d7e655bf501141c",
+  "resolution": {
+    "changed_file_count": 0,
+    "changed_line_bucket": "0",
+    "remediation_class": null,
+    "remote_push_performed": false,
+    "rerun_observed": false,
+    "terminal_state": "new_failure"
+  },
+  "resolver_version": "0.8.0",
+  "schema_version": "l9.intelligence-feedback-event/v1",
+  "validation": {
+    "duration_bucket": "unknown",
+    "graph_delta_accepted": null,
+    "result": "not_run",
+    "result_id_hash": null,
+    "step_count": 0
+  }
+}

@@ -76,3 +76,19 @@ and concurrency. `RESOLVER-P1 Live Log Acquisition` is untouched. The contract
 Local evidence (2026-12-21): `make setup`, `make validate`, `make check` pass on a
 fresh `.venv`; the contract test passes (26). The 85% command passed in P0 on
 main's last three pushes (2bb85f22, c597f1e5, 97643b39).
+
+## 2026-12-29 correction: lint and types run on every pull request again
+
+The table above names Core's required check as the owner of `repo-validate` and
+`repo-check` on a pull request into main. Core's check has not been required on
+this repository since 2026-12-21: organization ruleset 21895545 requires no
+workflow (`rules/branches/main`, read 2026-12-29), and no `Analyze (central
+Core)` run exists on a pull request here since that day. With the job skipped
+and Core absent, a pull request into main merged with no lint, type or schema
+check.
+
+`L9 Lint and Test` `lint` therefore has no `if`: it runs `make setup`, `make
+validate` and `make check` on every pull request, push and dispatch. The
+contract test is now `test_lint_runs_the_contract_on_every_pull_request`. Tests
+are unchanged. When Core's check is required here again, the skip returns and
+Core is the one owner.

@@ -3,13 +3,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from l9_debt_resolver.contracts.canonical import (
     namespaced_identity,
 )
 
-from .errors import RemoteResponseError
+from .core_receipt import PROVENANCE_KEY, bind_core_receipts
+from .errors import AcquisitionError, RemoteResponseError
 from .evidence_bundle import BundleProjection, project_bundles
 from .models import (
     AcquiredLog,
@@ -176,6 +177,7 @@ class FailedLogAcquisitionService:
                     run_id=run_id,
                     run_status=run.status,
                     run_conclusion=run.conclusion,
+                    run_event=run.event,
                     failed_job_count=0,
                     evidence=(),
                     total_raw_bytes=0,
@@ -219,6 +221,17 @@ class FailedLogAcquisitionService:
             (job, _with_execution(acquired, run=run, job=job, attempt=attempt))
             for job, acquired in pairs
         ]
+        core_receipts = await self._core_receipt_facts(
+            repository=repository,
+            run_id=run_id,
+            attempt=attempt,
+            failed_job_ids=tuple(job.job_id for job in jobs),
+        )
+        if core_receipts:
+            pairs = [
+                (job, _with_core_receipt(acquired, core_receipts.get(job.job_id)))
+                for job, acquired in pairs
+            ]
         acquired: list[AcquiredLog] = [item for _, item in pairs]
         evidence = tuple(
             sorted(
@@ -259,6 +272,7 @@ class FailedLogAcquisitionService:
                 run_id=run_id,
                 run_status=run.status,
                 run_conclusion=run.conclusion,
+                run_event=run.event,
                 failed_job_count=len(jobs),
                 evidence=evidence,
                 total_raw_bytes=sum(
@@ -273,6 +287,57 @@ class FailedLogAcquisitionService:
             ),
             projection=projection,
         )
+
+    async def _core_receipt_facts(
+        self,
+        *,
+        repository: str,
+        run_id: str,
+        attempt: int,
+        failed_job_ids: tuple[str, ...],
+    ) -> dict[str, dict[str, Any]]:
+        """Core's Analyze receipts, reduced, by the failed job that wrote each.
+
+        `bind_core_receipts` owns the rule: each receipt goes to the failed job
+        it names, and one that names none is bound only when the run has one
+        failed job and one receipt. Anything else binds nothing and acquisition
+        is unchanged (RES-RECEIPT-CLASSIFY). A provider that offers no receipts
+        is the same.
+        """
+        retrieve = getattr(self._provider, "retrieve_core_receipts", None)
+        if retrieve is None:
+            return {}
+        try:
+            receipts = await retrieve(
+                repository=repository,
+                run_id=run_id,
+                run_attempt=attempt,
+            )
+        except AcquisitionError:
+            return {}
+        return bind_core_receipts(
+            receipts,
+            repository=repository,
+            run_id=run_id,
+            run_attempt=attempt,
+            failed_job_ids=failed_job_ids,
+        )
+
+
+def _with_core_receipt(
+    acquired: AcquiredLog,
+    facts: dict[str, Any] | None,
+) -> AcquiredLog:
+    if facts is None:
+        return acquired
+    provenance = {
+        **acquired.evidence.artifact_provenance,
+        PROVENANCE_KEY: facts,
+    }
+    return replace(
+        acquired,
+        evidence=replace(acquired.evidence, artifact_provenance=provenance),
+    )
 
 
 def _with_execution(

@@ -1,0 +1,89 @@
+{
+  "base": {
+    "reason": null,
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "source": "pull_request.base.sha"
+  },
+  "class": "code",
+  "completeness": {
+    "collected": null,
+    "complete": "unknown",
+    "declared_roots": null,
+    "empty_roots": [],
+    "expected": null,
+    "missing": null,
+    "missing_sample": [],
+    "partial": null,
+    "phase": null,
+    "reason": "synthetic fixture: completeness is not derived",
+    "scope": null,
+    "status": "unknown",
+    "uncovered_roots": []
+  },
+  "core_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "errors": [],
+  "event": "pull_request",
+  "job": "analyze",
+  "matrix_id": "org-semgrep",
+  "mode": "shadow",
+  "obligations": [
+    {
+      "detail": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "revision_bound",
+      "status": "satisfied"
+    },
+    {
+      "detail": "selected suite full",
+      "id": "scope_recorded",
+      "status": "satisfied"
+    },
+    {
+      "detail": "synthetic fixture: completeness is not derived",
+      "id": "expected_derived",
+      "status": "unknown"
+    },
+    {
+      "detail": "synthetic fixture: completeness is not derived",
+      "id": "collection_complete",
+      "status": "unknown"
+    },
+    {
+      "detail": "the job or its test phase failed",
+      "id": "tests_passed",
+      "status": "unsatisfied"
+    }
+  ],
+  "phases": [],
+  "phases_reason": "no phase record (the verification action at this pin writes none, the contract is not V2, or verification stopped before its phases)",
+  "raw_report": {
+    "expected_tests": null,
+    "phases": null,
+    "test_scope": null
+  },
+  "repository": "Quantum-L9/example",
+  "requested_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_attempt": 1,
+  "run_id": 7001,
+  "schema": "l9.core-analyze-receipt/v4",
+  "selected_suite": {
+    "action": "full",
+    "phase": "test",
+    "reason": null,
+    "scope_mode": null,
+    "selected_files": null,
+    "selection": null,
+    "total_files": null
+  },
+  "tested_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "verdict": {
+    "contract_mode": "required",
+    "failure_kind": "infrastructure",
+    "job_status": "failure",
+    "omission_gate": null,
+    "repository_verification": "fail",
+    "result": "fail",
+    "verification_outcome": "success"
+  },
+  "workflow_blob": "dddddddddddddddddddddddddddddddddddddddd",
+  "workflow_path": ".github/workflows/org-ci.yml"
+}

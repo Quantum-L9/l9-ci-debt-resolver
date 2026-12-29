@@ -13,11 +13,20 @@ from l9_debt_resolver.correlation.models import (
     RepositoryCorrelation,
 )
 
+from .core_receipt import RECEIPT_SOURCE, receipt_signals
 from .models import (
     ClassificationSignal,
     ClassificationTrace,
 )
-from .rules import COMMAND_RULES, RULES
+from .rules import COMMAND_RULES, CREDENTIAL_PRECONDITION, RULES
+
+#: The failed step GitHub reports, read by the one precondition rule.
+STEP_SOURCE = "failed_step"
+#: Sources that are explicit evidence of what failed. A category resting on
+#: none of them (a step-name tool hint, SDK metadata) stays `unsupported`.
+#: `core_receipt` is Core's structured record of the failed job and
+#: `failed_step` the gate the job stopped at (ADR-RESOLVER-032).
+EXPLICIT_SOURCES = frozenset({"failed_log", RECEIPT_SOURCE, STEP_SOURCE})
 
 
 class RootCauseClassifier:
@@ -30,16 +39,68 @@ class RootCauseClassifier:
         bundle: EvidenceBundle,
         correlation: RepositoryCorrelation,
     ) -> ClassificationTrace:
+        return await self._classify(
+            bundle=bundle,
+            correlation=correlation,
+            structured=True,
+        )
+
+    async def _classify(
+        self,
+        *,
+        bundle: EvidenceBundle,
+        correlation: RepositoryCorrelation,
+        structured: bool,
+    ) -> ClassificationTrace:
+        """`structured=False` is the classification of before ADR-RESOLVER-032:
+        no Core receipt and no credential rule. Its eligibility is the ceiling
+        of the structured one."""
         if bundle.evidence.log_completeness != "complete":
             raise ValueError("classification requires complete runtime-log evidence")
         signals = self._collect_signals(
             bundle=bundle,
             correlation=correlation,
+            precondition=structured,
         )
+        receipt, receipt_limitations = (
+            receipt_signals(getattr(bundle.evidence, "artifact_provenance", None))
+            if structured
+            else ((), ())
+        )
+        if receipt:
+            signals = _sorted_signals((*signals, *receipt))
         category_scores: dict[str, float] = defaultdict(float)
         for signal in signals:
             category_scores[signal.category] += signal.weight
-        limitations = set(correlation.limitations)
+        limitations = {*correlation.limitations, *receipt_limitations}
+        receipt_categories = {signal.category for signal in receipt}
+        if receipt_categories:
+            # The receipt decides the candidates (ADR-RESOLVER-032). Other
+            # signals add to a candidate's score, so a tool signature settles
+            # an ambiguous phase, but none of them can outvote the receipt. A
+            # failed-log signal for another category is recorded, not obeyed.
+            disagreeing = sorted(
+                {
+                    signal.category
+                    for signal in signals
+                    if signal.source == "failed_log"
+                    and signal.category not in receipt_categories
+                }
+            )
+            if disagreeing:
+                limitations.add(
+                    "failed-log signals disagree with the Core receipt: "
+                    + ", ".join(disagreeing)
+                    + "; the receipt decides"
+                )
+            category_scores = defaultdict(
+                float,
+                {
+                    name: score
+                    for name, score in category_scores.items()
+                    if name in receipt_categories
+                },
+            )
         if not category_scores:
             category = "unsupported"
             confidence = 0.0
@@ -79,7 +140,9 @@ class RootCauseClassifier:
                 category = "unsupported"
                 confidence = min(confidence, 0.49)
                 limitations.add("conflicting high-confidence root-cause signals")
-        explicit_log_signal = any(signal.source == "failed_log" for signal in signals)
+        explicit_log_signal = any(
+            signal.source in EXPLICIT_SOURCES for signal in signals
+        )
         if not explicit_log_signal and category != "unsupported":
             category = "unsupported"
             confidence = min(confidence, 0.49)
@@ -99,6 +162,23 @@ class RootCauseClassifier:
             eligibility = "approval_required"
         else:
             eligibility = "unsupported"
+        if receipt or any(
+            signal.signal == CREDENTIAL_PRECONDITION.name for signal in signals
+        ):
+            # Eligibility-neutral (ADR-RESOLVER-032): the receipt and the
+            # credential rule classify; they never widen what may be
+            # remediated. Eligibility is capped at what the same evidence gets
+            # without them. Category and confidence are not capped.
+            without = (
+                await self._classify(
+                    bundle=bundle,
+                    correlation=correlation,
+                    structured=False,
+                )
+            ).remediation_eligibility
+            if _ELIGIBILITY_ORDER[eligibility] > _ELIGIBILITY_ORDER[without]:
+                eligibility = without
+                limitations.add(ELIGIBILITY_NOT_RAISED)
         affected_entities = tuple(
             entity.entity_id for entity in correlation.repository_entities
         )
@@ -150,6 +230,7 @@ class RootCauseClassifier:
         *,
         bundle: EvidenceBundle,
         correlation: RepositoryCorrelation,
+        precondition: bool = True,
     ) -> tuple[ClassificationSignal, ...]:
         signals: list[ClassificationSignal] = []
         for rule in RULES:
@@ -163,6 +244,27 @@ class RootCauseClassifier:
                     )
                 )
         command = bundle.evidence.failed_command or ""
+        if precondition and not signals:
+            # The one precondition rule: no tool signature anywhere in the
+            # log, and a credential gate named by the failed step or by an
+            # error annotation.
+            gate = CREDENTIAL_PRECONDITION
+            source = (
+                STEP_SOURCE
+                if gate.step.search(command)
+                else "failed_log"
+                if gate.annotation.search(bundle.redacted_log)
+                else None
+            )
+            if source is not None:
+                signals.append(
+                    ClassificationSignal(
+                        signal=gate.name,
+                        category=gate.category,
+                        weight=gate.weight,
+                        source=source,
+                    )
+                )
         for pattern, category in COMMAND_RULES:
             if pattern.search(command):
                 signals.append(
@@ -210,20 +312,34 @@ class RootCauseClassifier:
                     source="SDK_finding",
                 )
             )
-        return tuple(
-            sorted(
-                signals,
-                key=lambda signal: (
-                    signal.category,
-                    signal.source,
-                    signal.signal,
-                    signal.weight,
-                ),
-            )
+        return _sorted_signals(signals)
+
+
+def _sorted_signals(
+    signals: Iterable[ClassificationSignal],
+) -> tuple[ClassificationSignal, ...]:
+    return tuple(
+        sorted(
+            signals,
+            key=lambda signal: (
+                signal.category,
+                signal.source,
+                signal.signal,
+                signal.weight,
+            ),
         )
+    )
 
 
 _SCORE_TIE_TOLERANCE = 1e-9
+
+_ELIGIBILITY_ORDER = {"unsupported": 0, "approval_required": 1, "automatic": 2}
+#: Fixed sentence: recorded when the structured signals would have raised
+#: remediation eligibility and the cap kept it where it was.
+ELIGIBILITY_NOT_RAISED = (
+    "remediation eligibility is not raised by the Core receipt or the "
+    "credential rule; it is what the failed log alone supports"
+)
 
 FAILURE_FINGERPRINT_VERSION = 2
 
@@ -247,7 +363,17 @@ def _fingerprint_material(
         "fingerprint_version": FAILURE_FINGERPRINT_VERSION,
         "category": category,
         "failed_command": _normalize_command(failed_command),
-        "signals": sorted({f"{signal.source}:{signal.signal}" for signal in signals}),
+        # The receipt is how one observation was read, not what failed: only a
+        # run of Core's check carries one, so it stays out and the same
+        # failure seen with and without a receipt keeps one fingerprint
+        # wherever the category agrees.
+        "signals": sorted(
+            {
+                f"{signal.source}:{signal.signal}"
+                for signal in signals
+                if signal.source != RECEIPT_SOURCE
+            }
+        ),
         "entity_ids": sorted(
             {entity.entity_id for entity in correlation.repository_entities}
         ),

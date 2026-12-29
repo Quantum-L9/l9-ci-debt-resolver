@@ -77,6 +77,7 @@ def build_feedback_event(
     emission_policy: FeedbackEmissionPolicy = DEFAULT_EMISSION_POLICY,
     mechanism: GateMechanism | None = None,
     subject_repository: str | None = None,
+    observed_stage: str | None = None,
 ) -> FeedbackEvent:
     classification = classification_trace
     event_type = TERMINAL_EVENT_TYPES.get(
@@ -215,6 +216,11 @@ def build_feedback_event(
             if subject_repository is not None and emission_policy.subject_pseudonym
             else None
         ),
+        # No part of ``identity_material``: the evidence already names the run,
+        # so an event built with the stage and one built without it are the
+        # same event (RES-OBSERVED-STAGE). Given but switched off is refused
+        # below, never dropped.
+        observed_stage=observed_stage,
     )
     document = event.as_dict()
     validate_feedback_event(document)

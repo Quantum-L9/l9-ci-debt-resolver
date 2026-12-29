@@ -37,8 +37,13 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "resolver-feedback.yml"
 REPOSITORY = "Quantum-L9/example"
 RUN_ID = "46599440005"
+# The calling run, where build-only keeps its record.
+HOST_RUN_ID = "51600000000"
 HEAD_SHA = "5ea41a6b" + "0" * 32
 USABLE_IF = "steps.acquire.outputs.usable == 'true'"
+# The publish step also needs `publish`, which is true unless the caller says
+# otherwise (build-only, docs/specs/RES-BUILD-ONLY.md).
+PUBLISH_IF = "inputs.publish && " + USABLE_IF
 # The build-feedback-event flags of the resolver at the workflow's floor
 # (RESOLVER_FLOOR; the set was captured at 0e392ae, the merge of #86). The
 # workflow installs the caller's resolver_revision, which descends from the
@@ -58,6 +63,9 @@ PINNED_BUILD_FLAGS = {
     "--sdk-knowledge-for-head",
     "--sdk-knowledge-commit",
 }
+# Passed only when the caller sets `include-observed-stage`, and only to a
+# resolver whose `--help` names it (docs/specs/RES-OBSERVED-STAGE.md).
+OBSERVED_STAGE_BUILD_FLAG = "--observed-stage-from-acquisition"
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 
 # Runs the real CLI for every command except the two that touch the network.
@@ -69,14 +77,27 @@ args = sys.argv[1:]
 with open(os.environ["SHIM_CALLS"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps(args) + "\\n")
 command = args[0]
+if "--help" in args and os.environ.get("SHIM_OLD_RESOLVER"):
+    # A resolver revision that predates every option the workflow probes for.
+    print("usage: l9-debt-resolver " + command)
+    sys.exit(0)
 if command == "acquire-github-run":
     target = Path(args[args.index("--emit-bundles") + 1])
     target.mkdir(parents=True, exist_ok=True)
     for source in sorted(Path(os.environ["SHIM_FIXTURES"]).glob("*.json")):
         shutil.copy(source, target / source.name)
-    print(json.dumps({"terminal_state": os.environ["SHIM_TERMINAL_STATE"]}))
+    report = {"terminal_state": os.environ["SHIM_TERMINAL_STATE"]}
+    if "SHIM_RUN_EVENT" in os.environ:
+        # What acquisition records of the run it read (RES-OBSERVED-STAGE).
+        report.update(
+            schema_version="l9.acquisition-report/v1",
+            repository=args[args.index("--repository") + 1],
+            run_id=args[args.index("--run-id") + 1],
+            run_event=os.environ["SHIM_RUN_EVENT"],
+        )
+    print(json.dumps(report))
     sys.exit(0)
-if command == "publish-feedback":
+if command == "publish-feedback" and "--help" not in args:
     event = Path(args[args.index("--event") + 1])
     json.loads(event.read_text(encoding="utf-8"))
     # publish-feedback exits 2 when the ingress does not accept the event.
@@ -211,6 +232,10 @@ class _Job:
             "L9_FEEDBACK_PSEUDONYM_KEY": "k" * 32,
             "L9_FEEDBACK_TOKEN": "token-not-used",
         }
+        # The `publish` input; False is build-only.
+        self.publish = True
+        # The `include-observed-stage` input; False is every caller of today.
+        self.include_observed_stage = False
         self.env = {
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -241,14 +266,18 @@ class _Job:
             "Publish feedback",
         ):
             step = steps[name]
-            assert step.get("if") == USABLE_IF, name
-            if self.outputs().get("usable") == "true":
+            sends = name == "Publish feedback"
+            assert step.get("if") == (PUBLISH_IF if sends else USABLE_IF), name
+            if self.outputs().get("usable") == "true" and (self.publish or not sends):
                 self._step(step)
             if name == until:
                 break
+        allowed = PINNED_BUILD_FLAGS | (
+            {OBSERVED_STAGE_BUILD_FLAG} if self.include_observed_stage else set()
+        )
         for args in self.invocations("build-feedback-event"):
             flags = {arg for arg in args[1:] if arg.startswith("--")}
-            assert flags <= PINNED_BUILD_FLAGS, flags - PINNED_BUILD_FLAGS
+            assert flags <= allowed, flags - allowed
         return self.outputs()
 
     def _step(self, step: dict[str, Any]) -> None:
@@ -270,8 +299,24 @@ class _Job:
     def _expression(self, match: re.Match[str]) -> str:
         """Evaluate the few expressions the job's `env:` blocks use."""
         expression = match.group(1)
+        publish = "true" if self.publish else "false"
         known = {
             "github.token": "token-not-used",
+            # An optional secret the caller did not pass is the empty string.
+            "secrets.L9_ACQUIRE_TOKEN || github.token": (
+                self.secrets.get("L9_ACQUIRE_TOKEN") or "token-not-used"
+            ),
+            "inputs.publish": publish,
+            "inputs.include-observed-stage": (
+                "true" if self.include_observed_stage else "false"
+            ),
+            "inputs.publish && steps.sdk.outputs.head-branch || 'unknown'": (
+                (self.outputs().get("head-branch") or "unknown")
+                if self.publish
+                else "unknown"
+            ),
+            "github.run_id": HOST_RUN_ID,
+            "github.run_attempt": "1",
             "inputs.repository || github.repository": REPOSITORY,
             "inputs.run-id": RUN_ID,
             "inputs.attempt-number": "1",
@@ -290,9 +335,19 @@ class _Job:
             return self.outputs().get(step_output.group(2), "")
         raise AssertionError(f"unmodelled workflow expression: {expression}")
 
-    def invocations(self, command: str) -> list[list[str]]:
+    def calls_made(self) -> list[list[str]]:
+        """Every resolver command line the steps ran, `--help` probes included."""
         lines = self.calls.read_text(encoding="utf-8").splitlines()
-        return [args for args in map(json.loads, lines) if args[0] == command]
+        return [list(args) for args in map(json.loads, lines)]
+
+    def invocations(self, command: str) -> list[list[str]]:
+        # A `--help` probe asks what the installed resolver supports; it is
+        # not an invocation of the command.
+        return [
+            args
+            for args in self.calls_made()
+            if args[0] == command and "--help" not in args
+        ]
 
     def flag(self, args: list[str], name: str) -> str:
         return args[args.index(name) + 1]

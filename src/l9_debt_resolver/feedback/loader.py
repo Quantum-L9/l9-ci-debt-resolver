@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from ..contracts.schema import SchemaValidator, schema_root
-from .models import FeedbackEvent
+from .models import FeedbackEvent, feedback_event_from_document
 from .privacy import validate_feedback_event
 
 _SCHEMA_NAME = "intelligence-feedback-event.schema.json"
@@ -26,18 +26,7 @@ def load_feedback_event(
     # the resolver cannot ship what its own validator rejects.
     SchemaValidator(schema_root() / _SCHEMA_NAME).validate(value)
     validate_feedback_event(value)
-    return FeedbackEvent(
-        event_id=value["event_id"],
-        idempotency_key=(value["idempotency_key"]),
-        event_type=value["event_type"],
-        repository_pseudonym=(value["repository_pseudonym"]),
-        provider=value["provider"],
-        resolver_version=(value["resolver_version"]),
-        occurred_at=value["occurred_at"],
-        failure=dict(value["failure"]),
-        resolution=dict(value["resolution"]),
-        validation=dict(value["validation"]),
-        correlation=dict(value["correlation"]),
-        provenance=dict(value["provenance"]),
-        limitations=tuple(value["limitations"]),
-    )
+    # Every optional property is carried, never dropped: an event built with
+    # one is delivered with it or refused by the emission policy
+    # (RES-OBSERVED-STAGE; `subject_pseudonym`, FW-D7).
+    return feedback_event_from_document(value)

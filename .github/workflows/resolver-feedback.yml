@@ -5,15 +5,33 @@
 #
 # Chain: acquire-github-run -> build-feedback-event -> publish-feedback (HTTPS).
 # One event per evidence bundle: acquisition writes one bundle per complete
-# failed job, and each is built and published on its own. Events carry the
-# failure fingerprint's identity, so same-fingerprint bundles share an event_id
-# and the ingress collapses them.
+# failed job, and each is built and published on its own. Bundles with one
+# failure share `failure.fingerprint`; the event_id also names the evidence
+# (run, job and log), so each observed job is its own event
+# (ADR-RESOLVER-024).
 # Nothing is repaired, rerun, or validated here; the event carries the contract's
 # own "did not happen" values for those fields.
 #
 # Requires repository or organization secrets:
 #   L9_FEEDBACK_TOKEN            bearer for the Intelligence ingress
 #   L9_FEEDBACK_PSEUDONYM_KEY    >= 32 bytes, stable across all events
+# Optional secret:
+#   L9_ACQUIRE_TOKEN             reads the failed run when it is in another
+#                                repository than the caller; the caller's own
+#                                token is used without it
+#
+# Build-only (`publish: false`, 2026-12-29): the chain stops after the build.
+# Nothing is sent to the ingress, earlier undelivered events are not drained,
+# and no outbox is written or uploaded. A reduced record of what was built is
+# kept as the artifact
+# `resolver-feedback-built-<repository slug>-<run id>-<attempt>-<caller run id>-<caller attempt>`.
+# docs/specs/RES-BUILD-ONLY.md.
+#
+# Observed stage (`include-observed-stage: true`, 2026-12-29): each event also
+# states `observed_stage`, derived from the failed run's own event. Off by
+# default, and a publishing caller leaves it off until the deployed ingress
+# accepts the property. The build-only record names the stage either way.
+# docs/specs/RES-OBSERVED-STAGE.md.
 name: RESOLVER Feedback
 on:
   workflow_call:
@@ -42,11 +60,36 @@ on:
           moves the `uses:` ref and this input together.
         required: true
         type: string
+      publish:
+        description: >-
+          Send the built events to the Intelligence ingress. `false` is
+          build-only: the drain and the publish do not run, no outbox is
+          written, and a reduced record of the built events is kept as an
+          artifact of the calling run.
+        required: false
+        type: boolean
+        default: true
+      include-observed-stage:
+        description: >-
+          State `observed_stage` (pull_request, merge_group, push, schedule,
+          manual) in each event, derived from the failed run's own event. The
+          deployed ingress quarantines an event that carries a property it
+          does not know: leave this `false` for a publishing run until that
+          ingress accepts `observed_stage`.
+        required: false
+        type: boolean
+        default: false
     secrets:
       L9_FEEDBACK_TOKEN:
         required: true
       L9_FEEDBACK_PSEUDONYM_KEY:
         required: true
+      L9_ACQUIRE_TOKEN:
+        description: >-
+          Token that can read the failed run's repository (run, jobs, logs,
+          artifacts, commits) when that is not the calling repository.
+          Without it the caller's own token is used.
+        required: false
 permissions:
   contents: read
   actions: read
@@ -128,12 +171,15 @@ jobs:
         # is uploaded again below with a fresh retention, so nothing expires
         # as long as this job keeps running. Nothing here fails the step:
         # this run's own events are still built and published.
+        # Build-only sends nothing, so it drains nothing.
         id: drain
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           HOST_REPOSITORY: ${{ github.repository }}
           HOST_RUN_ID: ${{ github.run_id }}
           L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
           mkdir -p resolver-feedback-outbox feedback-backlog
@@ -214,6 +260,13 @@ jobs:
           for directory in feedback-backlog/*/; do
             ABSORB+=(--absorb "${directory%/}")
           done
+          # Opt-in only: an earlier record that states `observed_stage` is
+          # sent again only by a run that states it too. Any other run leaves
+          # that record where it is.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ] && [[ "${drain_help}" == *"--allow-observed-stage"* ]]; then
+            STAGE=(--allow-observed-stage)
+          fi
           echo '[]' > drain-receipts.json
           if [ "${#ABSORB[@]}" -gt 0 ]; then
             # The destination matches the publish step below.
@@ -228,6 +281,7 @@ jobs:
               --stop-when-unavailable \
               --transport https \
               --destination https://feedback.quantumaipartners.com/api/v1/events \
+              ${STAGE[@]+"${STAGE[@]}"} \
               > drain-receipts.json || drain_status=$?
             if [ "${drain_status}" -eq 2 ] && python -c \
               'import json, sys; sys.exit(not isinstance(json.load(open("drain-receipts.json")), list))' \
@@ -270,7 +324,9 @@ jobs:
       - name: Acquire failed run
         id: acquire
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          # The failed run's repository: the optional acquire token when the
+          # caller passed one, otherwise the caller's own token.
+          GITHUB_TOKEN: ${{ secrets.L9_ACQUIRE_TOKEN || github.token }}
           REPOSITORY: ${{ inputs.repository || github.repository }}
           RUN_ID: ${{ inputs.run-id }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
@@ -316,10 +372,15 @@ jobs:
         id: sdk
         if: steps.acquire.outputs.usable == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Every request of this step reads the failed run's repository.
+          GH_TOKEN: ${{ secrets.L9_ACQUIRE_TOKEN || github.token }}
           REPOSITORY: ${{ inputs.repository || github.repository }}
           RUN_ID: ${{ inputs.run-id }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
+          # Build-only runs in a caller that may be public while the failed
+          # run's repository is not: the lookup detail (job names, subject
+          # repositories, head branch) is then not printed to the job log.
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           api() {
@@ -537,7 +598,8 @@ jobs:
                           lookup["analysis_revision"] = revisions.pop()
                       json.dump(lookup, open("sdk/lookup.json", "w"), indent=2)
           json.dump(own, open("sdk/own-run.json", "w"), indent=2)
-          print(json.dumps(own, sort_keys=True))
+          if os.environ.get("PUBLISH") != "false":
+              print(json.dumps(own, sort_keys=True))
           PY
           OWN_DECISION="$(python -c 'import json; print(json.load(open("sdk/own-run.json"))["decision"])')"
           # 2. The repository's own L9 Analysis run for the same head.
@@ -696,7 +758,8 @@ jobs:
           python - <<'PY'
           import json, os
           lookup = json.load(open("sdk/lookup.json"))
-          print(json.dumps(lookup, sort_keys=True))
+          if os.environ.get("PUBLISH") != "false":
+              print(json.dumps(lookup, sort_keys=True))
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
               fh.write(f"sdk-evidence={lookup['status']}\n")
               fh.write(f"sdk-absence-reason={lookup.get('reason') or ''}\n")
@@ -717,11 +780,26 @@ jobs:
           SDK_ABSENCE_REASON: ${{ steps.sdk.outputs.sdk-absence-reason }}
           SDK_BINDING: ${{ steps.sdk.outputs.sdk-binding }}
           HEAD_SHA: ${{ steps.sdk.outputs.head-sha }}
-          HEAD_BRANCH: ${{ steps.sdk.outputs.head-branch }}
+          # The branch never reaches the event (the contract forbids it). In
+          # build-only it is not passed either, so it is not in the job log.
+          HEAD_BRANCH: ${{ inputs.publish && steps.sdk.outputs.head-branch || 'unknown' }}
           ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
           L9_FEEDBACK_PSEUDONYM_KEY: ${{ secrets.L9_FEEDBACK_PSEUDONYM_KEY }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
+          # Opt-in only (docs/specs/RES-OBSERVED-STAGE.md). The stage is
+          # derived by the resolver from the run event acquisition recorded in
+          # acquisition.json, never passed as a value. A resolver revision
+          # that predates the option leaves the property out.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ]; then
+            if [[ "$(l9-debt-resolver build-feedback-event --help)" == *"--observed-stage-from-acquisition"* ]]; then
+              STAGE=(--observed-stage-from-acquisition acquisition.json)
+            else
+              echo "::warning::this resolver revision cannot state observed_stage; the events leave it out"
+            fi
+          fi
           # The knowledge comes from the lookup step, bound to the head when it
           # was analysed at a pull-request merge commit, or its absence is named.
           # `per_bundle`: the failed run carried its own bundles, and each
@@ -774,16 +852,24 @@ jobs:
               --run-id "${RUN_ID}" \
               --branch "${HEAD_BRANCH}" \
               --attempt-number "${ATTEMPT_NUMBER}" \
+              ${STAGE[@]+"${STAGE[@]}"} \
               --output "feedback-events/event_${name#evidence_}"
           done
 
       - name: Publish feedback
-        if: steps.acquire.outputs.usable == 'true'
+        if: inputs.publish && steps.acquire.outputs.usable == 'true'
         env:
           L9_FEEDBACK_TOKEN: ${{ secrets.L9_FEEDBACK_TOKEN }}
           BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+          INCLUDE_OBSERVED_STAGE: ${{ inputs.include-observed-stage }}
         run: |
           set -euo pipefail
+          # Opt-in only: without it an event that states `observed_stage` is
+          # refused here and nothing of it is sent.
+          STAGE=()
+          if [ "${INCLUDE_OBSERVED_STAGE}" = "true" ] && [[ "$(l9-debt-resolver publish-feedback --help)" == *"--allow-observed-stage"* ]]; then
+            STAGE=(--allow-observed-stage)
+          fi
           export LC_ALL=C
           shopt -s nullglob
           events=(feedback-events/event_*.json)
@@ -799,13 +885,152 @@ jobs:
               --event "${event}" \
               --outbox resolver-feedback-outbox \
               --transport https \
-              --destination https://feedback.quantumaipartners.com/api/v1/events; then
+              --destination https://feedback.quantumaipartners.com/api/v1/events \
+              ${STAGE[@]+"${STAGE[@]}"}; then
               echo "::error::publish failed for ${event}"
               failed=$((failed + 1))
             fi
           done
           echo "published=$(( ${#events[@]} - failed )) failed=${failed}"
           [ "${failed}" -eq 0 ]
+
+      - name: Record what was built
+        # Build-only. The events themselves stay on the runner: their
+        # limitations and SDK finding and contract ids are strings the
+        # resolver does not prove opaque, and an artifact named after the
+        # failed run's repository would publish which repository a keyed
+        # pseudonym stands for. The record keeps, per event, the event id,
+        # the failure fingerprint, the closed-vocabulary classification
+        # fields and counts. It is written whenever acquisition ran, so a run
+        # with no usable evidence, or one that failed, leaves a record too.
+        # A value that is not of its contract shape fails the step.
+        id: built
+        if: >-
+          always() && !inputs.publish &&
+          (steps.acquire.outcome == 'success' || steps.acquire.outcome == 'failure')
+        env:
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          ATTEMPT_NUMBER: ${{ inputs.attempt-number }}
+          HOST_RUN_ID: ${{ github.run_id }}
+          HOST_RUN_ATTEMPT: ${{ github.run_attempt }}
+          BUNDLE_COUNT: ${{ steps.acquire.outputs.bundle-count }}
+          SDK_EVIDENCE: ${{ steps.sdk.outputs.sdk-evidence }}
+          SDK_ABSENCE_REASON: ${{ steps.sdk.outputs.sdk-absence-reason }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, pathlib, re
+
+          NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
+          SHAPES = {
+              "event_id": re.compile(r"feedback_event_[0-9a-f]{64}"),
+              "fingerprint": re.compile(r"failure_[0-9a-f]{64}"),
+          }
+
+          def shaped(field, value, shape=NAME):
+              if not isinstance(value, str) or not shape.fullmatch(value):
+                  raise SystemExit(f"built event field {field} is not of its contract shape")
+              return value
+
+          def count(field, value):
+              if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                  raise SystemExit(f"built event field {field} is not a count")
+              return value
+
+          def optional_name(value):
+              return value if isinstance(value, str) and NAME.fullmatch(value) else None
+
+          repository = os.environ["REPOSITORY"]
+          run_id = os.environ["RUN_ID"]
+          attempt = os.environ["ATTEMPT_NUMBER"]
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+              raise SystemExit("repository is not owner/name")
+          for label, value in (("run-id", run_id), ("attempt-number", attempt)):
+              if not re.fullmatch(r"[1-9][0-9]*", value):
+                  raise SystemExit(f"{label} is not a positive integer")
+          try:
+              report = json.loads(pathlib.Path("acquisition.json").read_text(encoding="utf-8"))
+          except (OSError, ValueError):
+              report = None
+          report = report if isinstance(report, dict) else {}
+          # Where the failed run was seen, derived by the resolver from the
+          # run event acquisition recorded. null: no report, no run event, an
+          # event the stage table does not know, or a resolver revision that
+          # predates the table. Never a guess, and no part of any event here.
+          try:
+              from l9_debt_resolver.feedback.observed_stage import observed_stage_for_run_event
+          except ImportError:
+              observed_stage = None
+          else:
+              observed_stage = observed_stage_for_run_event(report.get("run_event"))
+          if observed_stage is not None:
+              shaped("observed_stage", observed_stage)
+          bundle_count = os.environ.get("BUNDLE_COUNT", "")
+          events = []
+          for path in sorted(pathlib.Path("feedback-events").glob("event_*.json")):
+              event = json.loads(path.read_text(encoding="utf-8"))
+              failure, correlation = event["failure"], event["correlation"]
+              events.append({
+                  "event_id": shaped("event_id", event["event_id"], SHAPES["event_id"]),
+                  "event_type": shaped("event_type", event["event_type"]),
+                  "fingerprint": shaped("failure.fingerprint", failure["fingerprint"], SHAPES["fingerprint"]),
+                  "category": shaped("failure.category", failure["category"]),
+                  "confidence_bucket": shaped("failure.confidence_bucket", failure["confidence_bucket"]),
+                  "terminal_state": shaped("resolution.terminal_state", event["resolution"]["terminal_state"]),
+                  "validation_result": shaped("validation.result", event["validation"]["result"]),
+                  "finding_count": len(correlation["finding_ids"]),
+                  "contract_count": len(correlation["contract_ids"]),
+                  "entity_count": count("correlation.entity_count", correlation["entity_count"]),
+                  "related_test_count": count("correlation.related_test_count", correlation["related_test_count"]),
+                  "limitation_count": len(event["limitations"]),
+              })
+          record = {
+              "schema": "l9.resolver-feedback-built-record/v1",
+              "published": False,
+              "target": {
+                  "repository": repository,
+                  "run_id": run_id,
+                  "run_attempt": int(attempt),
+              },
+              "observed_stage": observed_stage,
+              "acquisition": {
+                  # null: acquisition ended without a report.
+                  "terminal_state": optional_name(report.get("terminal_state")),
+                  "bundle_count": int(bundle_count) if bundle_count.isdigit() else None,
+              },
+              "sdk_evidence": {
+                  "status": optional_name(os.environ.get("SDK_EVIDENCE")),
+                  "reason": optional_name(os.environ.get("SDK_ABSENCE_REASON")),
+              },
+              "event_count": len(events),
+              "events": sorted(events, key=lambda item: item["event_id"]),
+          }
+          pathlib.Path("feedback-built").mkdir(exist_ok=True)
+          pathlib.Path("feedback-built/record.json").write_text(
+              json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+          )
+          # Core's matrix slug, as in the lookup step.
+          slug = re.sub(r"[^a-z0-9]+", "-", repository.lower()).strip("-")
+          name = (
+              f"resolver-feedback-built-{slug}-{run_id}-{attempt}"
+              f"-{os.environ['HOST_RUN_ID']}-{os.environ['HOST_RUN_ATTEMPT']}"
+          )
+          print(f"terminal_state={record['acquisition']['terminal_state']} events={len(events)}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"artifact-name={name}\n")
+          PY
+
+      - name: Keep the built-event record
+        # One artifact per failed run and caller attempt, so a caller that
+        # invokes this workflow for many runs in one matrix never collides.
+        if: always() && !inputs.publish && steps.built.outputs.artifact-name != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ steps.built.outputs.artifact-name }}
+          path: feedback-built/record.json
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Preserve the outbox
         # Kept when this run could not deliver something, and also when the
@@ -814,8 +1039,10 @@ jobs:
         # artifact. The directory is not hidden: upload-artifact leaves hidden
         # files out, which is why `.resolver-feedback-outbox` never reached an
         # artifact.
+        # Build-only writes no outbox and uploads none: a later run would
+        # read it, and `acquisition.json` names the failed run's jobs.
         if: >-
-          always() && (failure() ||
+          always() && inputs.publish && (failure() ||
           (steps.drain.outputs.attempted != '' && steps.drain.outputs.attempted != '0') ||
           (steps.drain.outputs.remaining != '' && steps.drain.outputs.remaining != '0'))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

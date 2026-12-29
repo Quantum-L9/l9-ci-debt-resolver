@@ -388,4 +388,5 @@ def test_outbox_is_preserved_where_upload_artifact_can_see_it() -> None:
     # The drain runs before this run's own events, whatever acquisition finds.
     names = list(steps)
     assert names.index(DRAIN) < names.index("Acquire failed run")
-    assert "if" not in steps[DRAIN]
+    # Only build-only (`publish: false`), which sends nothing, skips it.
+    assert steps[DRAIN]["if"] == "inputs.publish"

@@ -6,6 +6,47 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- Each Core Analyze receipt is bound to the failed job that wrote it. Core
+  writes the job's id beside the receipt (`l9.core-analyze-receipt-job/v1`), so
+  a run with several failed jobs, and a nightly or canary leg that judges
+  another repository, now get their receipt signals. A receipt that names no
+  job, or a job that did not fail, adds nothing. A receipt without the id is
+  read exactly as before (`docs/specs/RES-RECEIPT-CLASSIFY.md`, addition of
+  2026-12-29).
+- Classification reads Core's Analyze receipt. When a failed run of Core's
+  check has exactly one failed job and one valid `l9.core-analyze-receipt/v4`
+  for that run and attempt, `acquire-github-run` downloads it and records its
+  closed-vocabulary facts in `evidence.artifact_provenance.core_receipt`. The
+  failed phase then decides the category (`test`: `test_failure`, `setup`:
+  `dependency`, `validate`: `configuration`, `check`: `lint_failure` or
+  `type_failure` by the log's tool signature), at confidence `medium` or
+  higher. Remediation eligibility is never raised: it stays what the failed
+  log alone supports. One new rule classifies a
+  job that stopped at a missing credential or token as `infrastructure`. A run
+  without a receipt or a credential gate is classified exactly as before, and
+  no contract changes (`docs/specs/RES-RECEIPT-CLASSIFY.md`,
+  ADR-RESOLVER-032, 2026-12-29).
+- Fixed: an event read back from a file or from the outbox keeps
+  `subject_pseudonym`. The loader and the outbox parser left it out. Nothing
+  emitted the field through that path.
+- A feedback event can say where the failure was seen: the optional
+  `observed_stage` (`pull_request`, `merge_group`, `push`, `schedule`,
+  `manual`), derived from the failed run's own GitHub event. It is no part of
+  the event id. Off by default: `build-feedback-event` states it only with
+  `--observed-stage-from-acquisition`, `publish-feedback` and `drain-feedback`
+  send it only with `--allow-observed-stage`, and `resolver-feedback.yml` only
+  with `include-observed-stage: true` (default `false`). Leave it off for a
+  publishing run until the deployed ingress accepts the property. The
+  acquisition report gains the run's `run_event`, and the build-only record
+  always names the derived `observed_stage`. Existing callers build
+  byte-identical events (`docs/specs/RES-OBSERVED-STAGE.md`, 2026-12-29).
+- `resolver-feedback.yml` takes `publish` (boolean, default `true`). With
+  `publish: false` it builds the events and sends nothing: no drain, no
+  publish, no outbox. A reduced record of what was built is kept as the
+  artifact `resolver-feedback-built-<slug>-<run id>-<attempt>-<caller run id>-<caller attempt>`.
+  The optional secret `L9_ACQUIRE_TOKEN` reads a failed run in another
+  repository than the caller. Existing callers are unaffected
+  (`docs/specs/RES-BUILD-ONLY.md`, 2026-12-29).
 - `make check` passes again with rpds-py 2026.12.2: mypy no longer reads its
   stub, which uses Python 3.12 syntax (#136).
 

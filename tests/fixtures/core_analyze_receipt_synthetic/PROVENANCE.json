@@ -1,0 +1,65 @@
+{
+  "description": "Synthetic l9.core-analyze-receipt/v4 receipts. No value comes from a real run or a private repository. The shape is the producer's (Quantum-L9/l9-ci-core tools/analyze_receipt.py and .l9/core-analyze-receipt.schema.json at c7be32c3ffd8e4441dc1181ca1d8a05e21a40391), started from the genuine fixture ../core_analyze_receipt/unscoped.cursor-governance-49634596707-1.json; reason texts are the producer's own sentences. Each file named valid_v4 was accepted by that revision's `python3 -I tools/analyze_receipt.py validate`. malformed.json is deliberately not a receipt.",
+  "fixtures": [
+    {
+      "file": "all-phases-passed-job-failed.json",
+      "sha256": "56ef7ce9d65635e9f23368494e9f5fc27f9489637ae87cde413b444e1bec2b64",
+      "valid_v4": true
+    },
+    {
+      "file": "ceiling-stop-job-failed.json",
+      "sha256": "c887a5e9e8083e9aef3194a5f1b25131f03cf17ce6b39f4576b5a638540c5a17",
+      "valid_v4": true
+    },
+    {
+      "file": "check-phase-failed.json",
+      "sha256": "4bb543d7dc6c50bc35a554f8597b9b8b97a390a1b275f338e8bcab901aa93625",
+      "valid_v4": true
+    },
+    {
+      "file": "failure-kind-contract.json",
+      "sha256": "e85e452f2af48fa00a7b7eea40308db8e03b4b8bddf9797a3cc10b795dc799cb",
+      "valid_v4": true
+    },
+    {
+      "file": "failure-kind-infrastructure.json",
+      "sha256": "c78a9b78ff0f20e5ca12a48108762b00c2933efd712cd754d4053767e00219a7",
+      "valid_v4": true
+    },
+    {
+      "file": "job-succeeded.json",
+      "sha256": "d26838e2ee75be8e26854827651c96108cc69c8f87ab32b63900d5d7796000b3",
+      "valid_v4": true
+    },
+    {
+      "file": "setup-phase-failed.json",
+      "sha256": "d072f3feb4eb0445b67d5642b62def709ddff02698b45b4d12b9e7d164770fad",
+      "valid_v4": true
+    },
+    {
+      "file": "test-phase-failed.json",
+      "sha256": "b801968c4e4d0dffdb1e5a65ea6a1a008fd0eb3a57d50123d660522be8bf37f5",
+      "valid_v4": true
+    },
+    {
+      "file": "validate-phase-failed.json",
+      "sha256": "aa4299a4031f573fc757d685d89f2b4a22586ce0c1d6196dec516413e9f6e725",
+      "valid_v4": true
+    },
+    {
+      "file": "validate-phase-tests-failed.json",
+      "sha256": "c1933d397b7c67871127850b5d0029d47c314d1dec5a83a14cd990dc14269f4a",
+      "valid_v4": true
+    },
+    {
+      "file": "wrong-run.json",
+      "sha256": "2d5b2fdb13e128da713167e05f6879a15cdd68443878be1261f89d872e6b6cef",
+      "valid_v4": true
+    },
+    {
+      "file": "malformed.json",
+      "sha256": "98e1cfe78074cfc52ce3e867f1e14b13d445da1669cc3e8a2d8f7d71e9f48d8e",
+      "valid_v4": false
+    }
+  ]
+}
