@@ -361,7 +361,9 @@ jobs:
         # The SDK evidence for a failed run is looked for in two places, in
         # this order (RES-SINK-LOOKUP, docs/specs/RES-SINK-LOOKUP.md):
         #  1. The failed run itself, at its own run id and attempt. A central
-        #     nightly-sink job ("Nightly <owner/name>") uploads its own bundle
+        #     nightly-sink job ("Nightly <owner/name>", or
+        #     "<calling job> / ... / Nightly <owner/name>" when a repository
+        #     runs the nightly in its own run) uploads its own bundle
         #     as l9-semgrep-nightly-<slug>-<run_id>-<attempt>, member
         #     l9/nightly-<slug>/finding-bundle.json (l9-ci-core
         #     nightly-sink.yml at e59d14cb and 2ec62578, lines 68, 84, 213).
@@ -464,7 +466,20 @@ jobs:
               return re.sub(r"[^a-z0-9]+", "-", repository.lower()).strip("-")
 
           # The nightly-sink job is named "Nightly <owner/name>"
-          # (nightly-sink.yml:68); only such jobs are looked for here.
+          # (nightly-sink.yml:68); only such jobs are looked for here. When a
+          # repository calls the nightly in its own run, GitHub puts every
+          # calling job's name in front, each followed by " / ". Such a run
+          # scans only the repository it runs in, so a called job that names
+          # another repository is not a nightly leg.
+          def nightly_subject(name):
+              found = re.fullmatch(
+                  r"(?P<callers>\S(?:.*\S)? / )?Nightly (?P<subject>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)",
+                  name,
+              )
+              if not found or (found["callers"] and found["subject"] != os.environ["REPOSITORY"]):
+                  return None
+              return found["subject"]
+
           wanted = {}
           evidence = {}
           for path in sorted(pathlib.Path("evidence").glob("evidence_*.json")):
@@ -472,12 +487,12 @@ jobs:
               job = document.get("failed_job") or {}
               provenance = (document.get("evidence") or {}).get("artifact_provenance") or {}
               evidence[path.name] = {"job_name": job.get("name"), "subject": provenance.get("subject")}
-              found = re.fullmatch(r"Nightly ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", str(job.get("name", "")))
-              if found:
-                  matrix_id = "nightly-" + slug(found.group(1))
+              subject_repository = nightly_subject(str(job.get("name", "")))
+              if subject_repository:
+                  matrix_id = "nightly-" + slug(subject_repository)
                   wanted[f"l9-semgrep-{matrix_id}-{run_id}-{attempt}"] = {
                       "job_name": job["name"],
-                      "subject_repository": found.group(1),
+                      "subject_repository": subject_repository,
                       "member": f"l9/{matrix_id}/finding-bundle.json",
                   }
           if wanted and not re.fullmatch(r"[1-9][0-9]*", attempt):

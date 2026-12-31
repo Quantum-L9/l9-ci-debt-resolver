@@ -104,3 +104,27 @@ Two files:
   - `tests/feedback/fixtures/core-nightly-ceg-finding-bundle.json`: artifact 15824114727's bundle, trimmed to one finding.
 
 No existing test was changed.
+
+## Addition of 2026-12-31: a repository's own nightly (RESOLVER-PREFIX)
+
+Campaign ADOPT-12-27, lane RESOLVER-PREFIX.
+
+**The miss.** "Which jobs" above matched the whole job name against `Nightly <owner/name>`. That is the name only when the sink runs directly, as in Core. Core's `self-nightly.yml` calls `nightly-sink.yml` from its job `sink`, and a repository calls `self-nightly.yml` from a job of its own workflow. No leg of such a run was recognized, so its bundle was never looked for and the event said `no_analysis_run`.
+
+**The real form.** GitHub names a job of a called workflow `<calling job> / <job>`, once per level of calling. The job listings of two real self-nightly runs of a private repository (one dispatched, one scheduled) both show the leg as `<calling job> / sink / Nightly <owner/name>`, where `<owner/name>` is the repository the run belongs to. Both also carry the artifact under its unchanged name, `l9-semgrep-nightly-<slug>-<run_id>-<attempt>`.
+
+**The rule** (`nightly_subject` in the step "Locate SDK finding bundle"):
+
+| Job name | Nightly leg |
+|---|---|
+| `Nightly <owner/name>` | yes, for any repository, exactly as before |
+| `<calling job> / … / Nightly <owner/name>`, at any depth | only when `<owner/name>` is the failed run's own repository |
+| anything else, including a name that only contains the text | no |
+
+- The number and the names of the calling jobs are not fixed. The outer one is the calling repository's choice, and Core may rename the inner one.
+- A self nightly scans only the repository it runs in (l9-ci-core `docs/self-nightly.md`), so a called leg that names another repository is refused.
+- A repository can still name an unrelated called job `Nightly <its own name>`. The name cannot tell that job apart, but the exact artifact name does: without that artifact the pull-request lookup decides, as for any other job.
+
+**The same assumption elsewhere: none.** In `src`, a job name is only copied, sorted or listed in a limitation. Receipts are bound by job id (`acquisition/core_receipt.py`), and the subject comes from the SDK invocation in the log (`acquisition/subject.py`). In `resolver-feedback.yml` the lookup step is the only reader of a job name, and the later steps use the names it recorded.
+
+**Tests:** `tests/feedback/test_feedback_self_nightly_lookup.py`. The called forms fail on main at `e325696`. The refusals also hold there, because main refuses every called name; they guard the new rule.

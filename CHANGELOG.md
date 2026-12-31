@@ -6,6 +6,13 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- Fixed: `resolver-feedback.yml` recognizes a nightly leg when a repository runs
+  Core's nightly in its own run. GitHub then puts the calling jobs' names in
+  front (`<calling job> / sink / Nightly <owner/name>`), so the run's own
+  finding bundle was never looked for and the event said `no_analysis_run`. A
+  called leg counts only when it names the run's own repository. The direct
+  form is read exactly as before (`docs/specs/RES-SINK-LOOKUP.md`, addition of
+  2026-12-31).
 - CI installs from `uv.lock`. `make setup`, the phase workflows and
   `resolver-feedback.yml` ran a fresh `pip` resolution, so two runs of one
   commit could test different versions. They now run `uv sync --locked`, which
