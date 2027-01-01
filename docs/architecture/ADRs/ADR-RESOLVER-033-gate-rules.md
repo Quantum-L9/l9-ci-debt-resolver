@@ -7,8 +7,9 @@ line they print themselves: Core's code-scanning, secret, dependency and
 action-pin checks, Core's judge of a pull request's test command, a refused git
 access and a request limit. Each has weight 0.70, source `failed_log`, and one of
 the existing categories.
-They are read only when no rule of `RULES` matches the log and the credential
-rule does not fire. A failed log that names further causes says so in the trace's
+They are read only when no rule of `RULES` matches the log, the credential rule
+does not fire and Core's receipt gives no category. Each reads the gate's whole
+message; a refused access or a request limit counts only when its own step fails. A failed log that names further causes says so in the trace's
 limitations; an event still has one category. Forms, measurement and what stays
 `unsupported`: `docs/specs/RES-GATE-RULES.md`.
 ## Rationale

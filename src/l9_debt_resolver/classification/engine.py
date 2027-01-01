@@ -67,15 +67,18 @@ class RootCauseClassifier:
         the ceiling of the structured one."""
         if bundle.evidence.log_completeness != "complete":
             raise ValueError("classification requires complete runtime-log evidence")
-        signals = self._collect_signals(
-            bundle=bundle,
-            correlation=correlation,
-            precondition=structured,
-        )
         receipt, receipt_limitations = (
             receipt_signals(getattr(bundle.evidence, "artifact_provenance", None))
             if structured
             else ((), ())
+        )
+        signals = self._collect_signals(
+            bundle=bundle,
+            correlation=correlation,
+            precondition=structured,
+            # A job its receipt classifies was recognised before the gate rules:
+            # one more signal would change its fingerprint.
+            gates=structured and not receipt,
         )
         if receipt:
             signals = _sorted_signals((*signals, *receipt))
@@ -243,6 +246,7 @@ class RootCauseClassifier:
         bundle: EvidenceBundle,
         correlation: RepositoryCorrelation,
         precondition: bool = True,
+        gates: bool = True,
     ) -> tuple[ClassificationSignal, ...]:
         signals: list[ClassificationSignal] = []
         for rule in RULES:
@@ -277,7 +281,7 @@ class RootCauseClassifier:
                         source=source,
                     )
                 )
-            else:
+            elif gates:
                 signals.extend(
                     ClassificationSignal(
                         signal=rule.name,

@@ -187,7 +187,8 @@ receipt nor the credential rule raises remediation eligibility. Mapping and evid
 
 Gates that run no tool and end a job in words of their own (Core's code-scanning,
 secret, dependency and action-pin checks, its test-expense judge, a refused git access,
-a request limit) are recognised by that line, only where nothing else matched and
+a request limit) are recognised by that line, only where neither another rule
+nor Core's receipt gives a category, and
 without raising eligibility: `docs/specs/RES-GATE-RULES.md`, ADR-RESOLVER-033.
 
 ### SDK authority boundary
