@@ -6,6 +6,14 @@ Release notes for `l9-ci-debt-resolver`. Each release has a dated
 
 ## Unreleased
 
+- Classification recognises seven gates and services that end a job in words of
+  their own: Core's code-scanning, secret, dependency and action-pin checks, its
+  judge of the pull-request test command, a refused git access and a request
+  limit. They are read only where nothing else matched and Core's receipt gives no
+  category, so what was recognised
+  keeps its category and fingerprint, and remediation eligibility is never
+  raised. A trace also names the causes that were not chosen
+  (`docs/specs/RES-GATE-RULES.md`, ADR-RESOLVER-033, 2027-01-01).
 - Fixed: `resolver-feedback.yml` recognizes a nightly leg when a repository runs
   Core's nightly in its own run. GitHub then puts the calling jobs' names in
   front (`<calling job> / sink / Nightly <owner/name>`), so the run's own
