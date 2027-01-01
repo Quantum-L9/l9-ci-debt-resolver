@@ -246,6 +246,95 @@ CREDENTIAL_PRECONDITION = PreconditionRule(
     ),
 )
 
+_STAMP = r"^(?:\S+Z[ \t]+)?"
+_ERROR = rf"(?m){_STAMP}(?:##\[error\]|::error(?:[ \t][^\n:]*)?::)"
+
+#: Lines of the same step: a new one opens a `##[group]`, and stderr can land anywhere.
+_WITHIN_STEP = rf"(?:(?!{_STAMP}##\[)[^\n]*\n){{0,40}}"
+
+#: Gates and services that end a job in words of their own (ADR-RESOLVER-033).
+#:
+#: Like `CREDENTIAL_PRECONDITION` they are read only when no rule of `RULES`
+#: matches the log and that rule does not fire either, so none of them can change
+#: what is recognised without them. Each reads the line the gate itself prints:
+#: an error annotation, or a line that starts with the program's own prefix. A
+#: script the runner echoes, a test id or a comment that quotes the same words
+#: does not start that way.
+GATE_RULES = (
+    # Core's blocking CodeQL, secret and dependency checks: the closing sentence.
+    ClassificationRule(
+        "code_scanning_gate",
+        "security_failure",
+        0.70,
+        re.compile(
+            _ERROR + r"\d+ result\(s\) at error / high or above on the changed lines\b"
+        ),
+    ),
+    ClassificationRule(
+        "secret_scan_gate",
+        "security_failure",
+        0.70,
+        re.compile(_ERROR + r"\d+ secret\(s\) in \S"),
+    ),
+    ClassificationRule(
+        "dependency_audit_gate",
+        "security_failure",
+        0.70,
+        re.compile(
+            _ERROR + r"\d+ known vulnerability\(ies\) in the locked dependencies\b"
+        ),
+    ),
+    ClassificationRule(
+        "action_pin_gate",
+        "configuration",
+        0.70,
+        re.compile(_ERROR + r"floating ref '[^'\n]+' on '[^'\n]+'; pin it by full "),
+    ),
+    # Core's static judge of a pull request's test command. It prints this record for
+    # an accepted repository too, so only a record its own step ends on with exit 1
+    # counts: the next step would open a `##[group]` first.
+    ClassificationRule(
+        "test_expense_judge",
+        "configuration",
+        0.70,
+        re.compile(
+            rf"(?m){_STAMP}selected_suite=none\r?\n{_WITHIN_STEP}"
+            rf"{_STAMP}receipt=static\r?\n{_WITHIN_STEP}"
+            rf"{_STAMP}##\[error\]Process completed with exit code 1\b"
+        ),
+    ),
+    # git was refused: no credential, or one without the right. It says nothing
+    # about the change, nor which of the two it was.
+    ClassificationRule(
+        "git_access_refused",
+        "infrastructure",
+        0.70,
+        re.compile(
+            rf"(?m){_STAMP}(?:##\[error\])?(?:[\w-]+: error: git [^\n]*?: )?"
+            r"(?:fatal: could not read Username for 'https?://"
+            r"|remote: Write access to repository not granted\.)"
+        ),
+    ),
+    # `runner_infrastructure` already reads "rate limit exceeded".
+    ClassificationRule(
+        "service_rate_limit",
+        "infrastructure",
+        0.70,
+        re.compile(
+            rf"(?m){_STAMP}(?:##\[error\]|::error(?:[ \t][^\n:]*)?::|gh: |remote: |"
+            r'fatal: |[Ee]rror: |\{"message":[ \t]*"|(?=You have exceeded ))'
+            r"[^\n]*?(?i:\bAPI rate limit\b|\bsecondary rate limit\b"
+            r"|\brate[ -]limited\b)"
+        ),
+    ),
+)
+
+#: Core stopped the phase at its time limit. It names no category (a slow test and a
+#: slow machine read the same), so it is reported beside the category.
+TIME_LIMIT = re.compile(
+    _ERROR + r"phase \S+: [^\n]* exceeded pr_test_budget_seconds=\d+\b"
+)
+
 COMMAND_RULES = (
     (
         re.compile(r"(?i)\bpytest\b"),

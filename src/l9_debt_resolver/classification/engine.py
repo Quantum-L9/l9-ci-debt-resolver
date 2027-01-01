@@ -18,7 +18,13 @@ from .models import (
     ClassificationSignal,
     ClassificationTrace,
 )
-from .rules import COMMAND_RULES, CREDENTIAL_PRECONDITION, RULES
+from .rules import (
+    COMMAND_RULES,
+    CREDENTIAL_PRECONDITION,
+    GATE_RULES,
+    RULES,
+    TIME_LIMIT,
+)
 
 #: The failed step GitHub reports, read by the one precondition rule.
 STEP_SOURCE = "failed_step"
@@ -27,6 +33,10 @@ STEP_SOURCE = "failed_step"
 #: `core_receipt` is Core's structured record of the failed job and
 #: `failed_step` the gate the job stopped at (ADR-RESOLVER-032).
 EXPLICIT_SOURCES = frozenset({"failed_log", RECEIPT_SOURCE, STEP_SOURCE})
+#: Rules that classify and never widen what may be remediated.
+_NEUTRAL_RULES = frozenset(
+    {CREDENTIAL_PRECONDITION.name, *(rule.name for rule in GATE_RULES)}
+)
 
 
 class RootCauseClassifier:
@@ -53,8 +63,8 @@ class RootCauseClassifier:
         structured: bool,
     ) -> ClassificationTrace:
         """`structured=False` is the classification of before ADR-RESOLVER-032:
-        no Core receipt and no credential rule. Its eligibility is the ceiling
-        of the structured one."""
+        no Core receipt, no credential rule and no gate rule. Its eligibility is
+        the ceiling of the structured one."""
         if bundle.evidence.log_completeness != "complete":
             raise ValueError("classification requires complete runtime-log evidence")
         signals = self._collect_signals(
@@ -149,6 +159,10 @@ class RootCauseClassifier:
             limitations.add(
                 "classification lacks an explicit failed-log tool signature"
             )
+        if structured:
+            limitations |= _other_causes(
+                category, signals, bundle.redacted_log, decided=bool(receipt_categories)
+            )
         if category == "infrastructure":
             confidence = min(confidence, 0.89)
             eligibility = "unsupported"
@@ -162,12 +176,10 @@ class RootCauseClassifier:
             eligibility = "approval_required"
         else:
             eligibility = "unsupported"
-        if receipt or any(
-            signal.signal == CREDENTIAL_PRECONDITION.name for signal in signals
-        ):
-            # Eligibility-neutral (ADR-RESOLVER-032): the receipt and the
-            # credential rule classify; they never widen what may be
-            # remediated. Eligibility is capped at what the same evidence gets
+        if receipt or any(signal.signal in _NEUTRAL_RULES for signal in signals):
+            # Eligibility-neutral (ADR-RESOLVER-032, -033): the receipt, the
+            # credential rule and the gate rules classify; they never widen what may
+            # be remediated. Eligibility is capped at what the same evidence gets
             # without them. Category and confidence are not capped.
             without = (
                 await self._classify(
@@ -265,6 +277,17 @@ class RootCauseClassifier:
                         source=source,
                     )
                 )
+            else:
+                signals.extend(
+                    ClassificationSignal(
+                        signal=rule.name,
+                        category=rule.category,
+                        weight=rule.weight,
+                        source="failed_log",
+                    )
+                    for rule in GATE_RULES
+                    if rule.pattern.search(bundle.redacted_log)
+                )
         for pattern, category in COMMAND_RULES:
             if pattern.search(command):
                 signals.append(
@@ -337,9 +360,45 @@ _ELIGIBILITY_ORDER = {"unsupported": 0, "approval_required": 1, "automatic": 2}
 #: Fixed sentence: recorded when the structured signals would have raised
 #: remediation eligibility and the cap kept it where it was.
 ELIGIBILITY_NOT_RAISED = (
-    "remediation eligibility is not raised by the Core receipt or the "
-    "credential rule; it is what the failed log alone supports"
+    "remediation eligibility is not raised by the Core receipt, the "
+    "credential rule or a gate rule; it is what the failed log alone supports"
 )
+#: Fixed sentence: a time limit is a cause and no category.
+TIME_LIMIT_REACHED = (
+    "the failed log also says Core stopped a phase at its time limit; "
+    "that names no category"
+)
+
+
+def _other_causes(
+    category: str,
+    signals: tuple[ClassificationSignal, ...],
+    log: str,
+    *,
+    decided: bool,
+) -> set[str]:
+    """What else the failed log reports. An event has one category; the others are
+    named here instead of being dropped. ``decided``: the Core receipt chose, and its
+    own limitation already names the log's disagreement."""
+
+    said: set[str] = set()
+    if TIME_LIMIT.search(log):
+        said.add(TIME_LIMIT_REACHED)
+    others = sorted(
+        {
+            signal.category
+            for signal in signals
+            if signal.source == "failed_log" and signal.category != category
+        }
+    )
+    if others and category != "unsupported" and not decided:
+        said.add(
+            "the failed log also carries signals for: "
+            + ", ".join(others)
+            + "; one category is chosen per event"
+        )
+    return said
+
 
 FAILURE_FINGERPRINT_VERSION = 2
 
